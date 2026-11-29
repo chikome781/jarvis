@@ -6,10 +6,13 @@ import kotlinx.serialization.Serializable
 /** POST /api/converse — one spoken turn (v3.0). */
 @Serializable
 data class ConverseRequest(
-    val utterance: String,
+    val utterance: String = "",
     val history: List<Turn> = emptyList(),
     val locale: String = "fa-IR",
     val userName: String = "عرفان",
+    /** v3.1: base64 WAV recorded on the phone; the server transcribes AND answers. */
+    val audio: String? = null,
+    val audioMime: String? = null,
 )
 
 @Serializable
@@ -20,6 +23,10 @@ data class ConverseResponse(
     @SerialName("end_conversation") val endConversation: Boolean = false,
     val requestId: String? = null,
     val model: String? = null,
+    /** v3.1 (audio turns): what the server heard, its language, and whether it heard nothing. */
+    val transcript: String? = null,
+    val lang: String? = null,
+    val empty: Boolean = false,
 ) {
     val isTask: Boolean get() = intent == "task" && taskGoal.isNotBlank()
 }
@@ -28,6 +35,16 @@ data class ConverseResponse(
 interface Conversant {
     suspend fun converse(request: ConverseRequest): ConverseResponse
 }
+
+/** POST /api/stt response (v3.1). */
+@Serializable
+data class SttResponse(
+    val transcript: String = "",
+    val lang: String = "",
+    val empty: Boolean = false,
+    val requestId: String? = null,
+    val model: String? = null,
+)
 
 /**
  * The conversation's memory for one session: the last turns, capped, in the

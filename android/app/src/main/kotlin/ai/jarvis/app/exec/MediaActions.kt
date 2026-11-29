@@ -174,6 +174,7 @@ class MediaActions(
     }
 
     private fun saveToDownloads(name: String, mime: String, bytes: ByteArray): Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
         val values = android.content.ContentValues().apply {
             put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
             put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)

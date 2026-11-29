@@ -44,6 +44,13 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val WAKE_THRESHOLD = floatPreferencesKey("wake_threshold")
         val USER_NAME = stringPreferencesKey("user_name")
         val STOP_LISTEN = booleanPreferencesKey("stop_listen_during_task")
+        // v3.1
+        val MIGRATED_31 = booleanPreferencesKey("migrated_31")
+        val WAKE_SCREEN_ONLY = booleanPreferencesKey("wake_screen_on_only")
+        val WAKE_CHARGING_ONLY = booleanPreferencesKey("wake_charging_only")
+        val WAKE_PROFILE = stringPreferencesKey("wake_profile")
+        val STT_ENGINE = stringPreferencesKey("stt_engine")
+        val ASSIST_SETUP_SEEN = booleanPreferencesKey("assist_setup_seen")
     }
 
     val serverUrl: Flow<String> = context.dataStore.data.map { it[Keys.SERVER_URL] ?: DEFAULT_SERVER }
@@ -53,7 +60,15 @@ class SettingsStore(private val context: Context) : SettingsProvider {
     val confirmRisky: Flow<Boolean> = context.dataStore.data.map { it[Keys.CONFIRM_RISKY] ?: true }
     val autoListen: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_LISTEN] ?: false }
     val maxIterations: Flow<Int> = context.dataStore.data.map { it[Keys.MAX_ITERATIONS] ?: 40 }
-    val wakeWord: Flow<Boolean> = context.dataStore.data.map { it[Keys.WAKE_WORD] ?: true }
+    /** v3.1: OFF by default — the default-assistant gesture is the main way in. */
+    val wakeWord: Flow<Boolean> = context.dataStore.data.map { it[Keys.WAKE_WORD] ?: false }
+    val wakeScreenOnly: Flow<Boolean> = context.dataStore.data.map { it[Keys.WAKE_SCREEN_ONLY] ?: false }
+    val wakeChargingOnly: Flow<Boolean> = context.dataStore.data.map { it[Keys.WAKE_CHARGING_ONLY] ?: false }
+    /** Serialized personal "Hey Jarvis" profile from enrollment (WakeProfile), "" = none. */
+    val wakeProfile: Flow<String> = context.dataStore.data.map { it[Keys.WAKE_PROFILE] ?: "" }
+    /** "server" (record in-app, Gemini transcribes; default) or "android" (system recognizer, fa-IR forced). */
+    val sttEngine: Flow<String> = context.dataStore.data.map { it[Keys.STT_ENGINE] ?: "server" }
+    val assistSetupSeen: Flow<Boolean> = context.dataStore.data.map { it[Keys.ASSIST_SETUP_SEEN] ?: false }
     val onboarded: Flow<Boolean> = context.dataStore.data.map { it[Keys.ONBOARDED] ?: false }
     val aiProvider: Flow<String> = context.dataStore.data.map { it[Keys.AI_PROVIDER] ?: "gemini" }
     val aiModel: Flow<String> = context.dataStore.data.map { it[Keys.AI_MODEL] ?: "" }
@@ -75,6 +90,11 @@ class SettingsStore(private val context: Context) : SettingsProvider {
             val cur = prefs[Keys.SERVER_URL]
             if (cur.isNullOrBlank() || cur.contains("your-jarvis")) prefs[Keys.SERVER_URL] = DEFAULT_SERVER
             if (prefs[Keys.LOCALE].isNullOrBlank()) prefs[Keys.LOCALE] = "fa-IR"
+            // v3.1 migration: the always-on mic (green dot) is now opt-in.
+            if (prefs[Keys.MIGRATED_31] != true) {
+                prefs[Keys.WAKE_WORD] = false
+                prefs[Keys.MIGRATED_31] = true
+            }
         }
     }
 
@@ -102,6 +122,11 @@ class SettingsStore(private val context: Context) : SettingsProvider {
     suspend fun setWakeThreshold(value: Float) = context.dataStore.edit { it[Keys.WAKE_THRESHOLD] = value.coerceIn(0.2f, 0.9f) }
     suspend fun setUserName(value: String) = context.dataStore.edit { it[Keys.USER_NAME] = value.trim().ifBlank { "عرفان" } }
     suspend fun setStopListen(value: Boolean) = context.dataStore.edit { it[Keys.STOP_LISTEN] = value }
+    suspend fun setWakeScreenOnly(value: Boolean) = context.dataStore.edit { it[Keys.WAKE_SCREEN_ONLY] = value }
+    suspend fun setWakeChargingOnly(value: Boolean) = context.dataStore.edit { it[Keys.WAKE_CHARGING_ONLY] = value }
+    suspend fun setWakeProfile(value: String) = context.dataStore.edit { it[Keys.WAKE_PROFILE] = value }
+    suspend fun setSttEngine(value: String) = context.dataStore.edit { it[Keys.STT_ENGINE] = value }
+    suspend fun setAssistSetupSeen(value: Boolean) = context.dataStore.edit { it[Keys.ASSIST_SETUP_SEEN] = value }
     suspend fun setAiKey(value: String) = context.dataStore.edit { it[Keys.AI_KEY_ENC] = KeyVault.encrypt(value.trim()) }
 
     override suspend fun snapshot(): Snapshot = Snapshot(
@@ -121,6 +146,10 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         wakeThreshold = wakeThreshold.first(),
         userName = userName.first(),
         stopListen = stopListen.first(),
+        wakeScreenOnly = wakeScreenOnly.first(),
+        wakeChargingOnly = wakeChargingOnly.first(),
+        wakeProfile = wakeProfile.first(),
+        sttEngine = sttEngine.first(),
     )
 
     data class Snapshot(
@@ -140,6 +169,10 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val wakeThreshold: Float = 0.5f,
         val userName: String = "عرفان",
         val stopListen: Boolean = true,
+        val wakeScreenOnly: Boolean = false,
+        val wakeChargingOnly: Boolean = false,
+        val wakeProfile: String = "",
+        val sttEngine: String = "server",
     )
 
     companion object {

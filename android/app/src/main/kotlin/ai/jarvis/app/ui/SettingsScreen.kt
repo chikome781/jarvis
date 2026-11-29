@@ -1,431 +1,504 @@
 package ai.jarvis.app.ui
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.Context
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.jarvis.app.JarvisApp
-import ai.jarvis.app.access.AccessibilityBridge
+import ai.jarvis.app.R
+import ai.jarvis.app.conversation.VoiceAssistantService
 import kotlinx.coroutines.launch
 
 /**
- * Settings.
- *
- * Server, AI provider + key + model, permissions and behaviour.
- * The AI key is encrypted with the Android Keystore and only sent to the
- * user's own relay, which does all the thinking.
+ * v3.1 Settings: a short grouped list; every group opens its own page, so the
+ * main list stays calm. Values save the moment they change (no Save button),
+ * except the server fields in Advanced.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val app = context.applicationContext as JarvisApp
-    val settings = app.settings
-    val scope = rememberCoroutineScope()
-
-    var serverUrl by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var locale by remember { mutableStateOf("fa-IR") }
-    var speak by remember { mutableStateOf(true) }
-    var confirmRisky by remember { mutableStateOf(true) }
-    var autoListen by remember { mutableStateOf(false) }
-    var maxIterations by remember { mutableStateOf(40f) }
-    var aiProvider by remember { mutableStateOf("gemini") }
-    var aiKey by remember { mutableStateOf("") }
-    var aiModel by remember { mutableStateOf("") }
-    var health by remember { mutableStateOf<String?>(null) }
-    var wakeOn by remember { mutableStateOf(true) }
-    var voiceMode by remember { mutableStateOf("auto") }
-    var ttsVoice by remember { mutableStateOf("Charon") }
-    var wakeThreshold by remember { mutableStateOf(0.5f) }
-    var stopListen by remember { mutableStateOf(true) }
-    var userName by remember { mutableStateOf("عرفان") }
-    var faVoice by remember { mutableStateOf<Boolean?>(null) }
-    var saved by remember { mutableStateOf(false) }
-    val accessibilityOn by AccessibilityBridge.connected.collectAsStateSafe()
-
-    LaunchedEffect(Unit) {
-        val snap = settings.snapshot()
-        serverUrl = snap.serverUrl
-        token = snap.deviceToken
-        locale = snap.locale
-        speak = snap.speakReplies
-        confirmRisky = snap.confirmRisky
-        autoListen = snap.autoListen
-        maxIterations = snap.maxIterations.toFloat()
-        aiProvider = snap.aiProvider
-        aiKey = snap.aiKey
-        aiModel = snap.aiModel
-        wakeOn = snap.wakeWord
-        voiceMode = snap.voiceMode
-        ttsVoice = snap.ttsVoice
-        wakeThreshold = snap.wakeThreshold
-        stopListen = snap.stopListen
-        userName = snap.userName
-        faVoice = runCatching {
-            val sp = ai.jarvis.app.voice.Speaker(context.applicationContext, app.bridge)
-            val ok = sp.androidVoiceAvailable(snap.locale)
-            sp.shutdown()
-            ok
-        }.getOrNull()
+fun SettingsScreen(startPage: String, onBack: () -> Unit, onRequestPermissions: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(startPage) }
+    val back = { if (page == "home" || page == startPage && startPage != "home") onBack() else page = if (page == "enroll") "voice" else "home" }
+    BackHandler(onBack = back)
+    when (page) {
+        "assistant" -> AssistantPage(back)
+        "voice" -> VoicePage(back, openEnroll = { page = "enroll" })
+        "enroll" -> EnrollScreen(onDone = { page = "voice" })
+        "setup" -> SetupPage(back, onRequestPermissions)
+        "advanced" -> AdvancedPage(back)
+        else -> HomePage(onBack, open = { page = it })
     }
+}
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("تنظیمات") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
-                    }
+// ------------------------------------------------------------------ scaffolding
+
+@Composable
+fun PageScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = {
+                    content()
+                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            SectionTitle("سرور")
-            OutlinedTextField(
-                value = serverUrl,
-                onValueChange = { serverUrl = it },
-                label = { Text("آدرس سرور") },
-                placeholder = { Text("https://your-jarvis.vercel.app") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            )
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("توکن دستگاه") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            )
-            Text(
-                "این توکن فقط اجازه‌ی اتصال این گوشی به سرور شماست.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            SectionTitle("هوش مصنوعی (مغز)")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PROVIDERS.forEach { (id, label) ->
-                    FilterChip(
-                        selected = aiProvider == id,
-                        onClick = { aiProvider = id },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = aiKey,
-                onValueChange = { aiKey = it },
-                label = { Text("کلید API") },
-                placeholder = { Text("خالی = استفاده از کلید روی سرور") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-            )
-            OutlinedTextField(
-                value = aiModel,
-                onValueChange = { aiModel = it },
-                label = { Text("مدل (اختیاری)") },
-                placeholder = { Text(DEFAULT_MODELS[aiProvider] ?: "") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-            )
-            Text(
-                "کلید رمزنگاری‌شده (Android Keystore) روی گوشی می‌ماند و فقط با HTTPS به سرور خودت می‌رود؛ " +
-                    "سرور آن را فقط برای همان درخواست استفاده می‌کند و ذخیره نمی‌کند. همه‌ی پردازش روی سرور است.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Button(
-                onClick = {
-                    scope.launch {
-                        settings.setServerUrl(serverUrl)
-                        settings.setDeviceToken(token)
-                        settings.setLocale(locale)
-                        settings.setSpeakReplies(speak)
-                        settings.setConfirmRisky(confirmRisky)
-                        settings.setAutoListen(autoListen)
-                        settings.setMaxIterations(maxIterations.toInt())
-                        settings.setAiProvider(aiProvider)
-                        settings.setAiKey(aiKey)
-                        settings.setAiModel(aiModel)
-                        settings.setWakeWord(wakeOn)
-                        settings.setVoiceMode(voiceMode)
-                        settings.setTtsVoice(ttsVoice)
-                        settings.setWakeThreshold(wakeThreshold)
-                        settings.setStopListen(stopListen)
-                        settings.setUserName(userName)
-                        if (wakeOn) ai.jarvis.app.conversation.VoiceAssistantService.arm(context)
-                        else ai.jarvis.app.conversation.VoiceAssistantService.shutdown(context)
-                        saved = true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (saved) "ذخیره شد ✓" else "ذخیره") }
-
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        health = "در حال بررسی…"
-                        health = app.bridge.health().message
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("تست اتصال (بعد از ذخیره)") }
-            health?.let { Text(it, fontSize = 12.sp) }
-
-            SectionTitle("دسترسی‌ها")
-            SettingRow(
-                title = "سرویس دسترسی (Accessibility)",
-                subtitle = if (accessibilityOn) "فعال است" else "خاموش است — بدون آن Jarvis صفحه را نمی‌بیند",
-            ) {
-                TextButton(onClick = {
-                    context.startActivity(
-                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }) { Text("باز کردن") }
-            }
-            SettingRow(
-                title = "ضبط صفحه",
-                subtitle = "برای دیدن تصاویر و ویدیوها لازم است",
-            ) {
-                TextButton(onClick = {
-                    context.startActivity(
-                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }) { Text("باز کردن") }
-            }
-
-            SPECIAL_ACCESS.forEach { (title, action) ->
-                SettingRow(title = title, subtitle = null) {
-                    TextButton(onClick = { openSpecial(context, action) }) { Text("باز کردن") }
-                }
-            }
-
-            SectionTitle("حالت صوتی (نسخه‌ی ۳)")
-            SettingRow(
-                title = "کلمه‌ی بیدارباش «Hey Jarvis»",
-                subtitle = "همیشه گوش می‌دهد (حتی با صفحه‌ی خاموش). بعد از تغییر «ذخیره» را بزنید.",
-            ) {
-                Switch(checked = wakeOn, onCheckedChange = { wakeOn = it })
-            }
-            Text("حساسیت: ${"%.2f".format(wakeThreshold)} (کمتر = حساس‌تر، بیدار شدن اشتباهی بیشتر)", fontSize = 12.sp)
-            Slider(value = wakeThreshold, onValueChange = { wakeThreshold = it }, valueRange = 0.2f..0.9f)
-            SettingRow(title = "گوش دادن به «بسه / وایسا» وسط کار", subtitle = "ممکن است گوشی هر چند ثانیه بوق کوچکی بزند") {
-                Switch(checked = stopListen, onCheckedChange = { stopListen = it })
-            }
-            OutlinedTextField(
-                value = userName,
-                onValueChange = { userName = it },
-                label = { Text("اسم شما (جارویس شما را این‌طور صدا می‌زند)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Text(
-                when (faVoice) {
-                    true -> "صدای فارسی اندروید روی گوشی هست."
-                    false -> "صدای فارسی اندروید روی گوشی نیست؛ «خودکار» از صدای سرور (Gemini) استفاده می‌کند."
-                    null -> "در حال بررسی صدای فارسی گوشی…"
-                },
-                fontSize = 12.sp,
-            )
-            Text("موتور صدا", fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("auto" to "خودکار", "android" to "اندروید", "server" to "سرور").forEach { (id, label) ->
-                    FilterChip(selected = voiceMode == id, onClick = { voiceMode = id }, label = { Text(label) })
-                }
-            }
-            Text("صدای سرور", fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Charon" to "مرد ۱", "Puck" to "مرد ۲", "Kore" to "زن ۱", "Aoede" to "زن ۲").forEach { (id, label) ->
-                    FilterChip(selected = ttsVoice == id, onClick = { ttsVoice = id }, label = { Text(label) })
-                }
-            }
-            TextButton(onClick = {
-                scope.launch {
-                    settings.setVoiceMode(voiceMode)
-                    settings.setTtsVoice(ttsVoice)
-                    settings.setUserName(userName)
-                    val sp = ai.jarvis.app.voice.Speaker(context.applicationContext, app.bridge)
-                    sp.speak("سلام ${userName}! من جارویس هستم.", settings.snapshot())
-                    sp.shutdown()
-                }
-            }) { Text("امتحان صدا") }
-            SettingRow(
-                title = "نمایش وضعیت روی برنامه‌های دیگر",
-                subtitle = "با روشن بودن Accessibility لازم نیست؛ وگرنه این اجازه را بدهید",
-            ) {
-                TextButton(onClick = {
-                    context.startActivity(
-                        android.content.Intent(
-                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            android.net.Uri.parse("package:${context.packageName}"),
-                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }) { Text("باز کردن") }
-            }
-
-            SectionTitle("رفتار")
-            SettingRow(title = "خواندن پاسخ‌ها با صدا", subtitle = null) {
-                Switch(checked = speak, onCheckedChange = { speak = it })
-            }
-            SettingRow(title = "تأیید قبل از کارهای حساس", subtitle = "تماس، ارسال، حذف، نصب") {
-                Switch(checked = confirmRisky, onCheckedChange = { confirmRisky = it })
-            }
-            SettingRow(title = "گوش دادن خودکار در شروع", subtitle = null) {
-                Switch(checked = autoListen, onCheckedChange = { autoListen = it })
-            }
-
-            SectionTitle("زبان")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("fa-IR" to "فارسی", "en-US" to "English").forEach { (tag, label) ->
-                    Button(
-                        onClick = { locale = tag },
-                        enabled = locale != tag,
-                    ) { Text(label) }
-                }
-            }
-
-            SectionTitle("سقف مراحل")
-            Text("حداکثر ${maxIterations.toInt()} مرحله برای هر فرمان", fontSize = 12.sp)
-            Slider(
-                value = maxIterations,
-                onValueChange = { maxIterations = it },
-                valueRange = 5f..100f,
-                steps = 18,
-            )
-
-            SectionTitle("درباره")
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("Jarvis ${ai.jarvis.app.BuildConfig.VERSION_NAME}", fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "مغز روی سرور شماست. گوشی فقط می‌شنود، می‌بیند و انجام می‌دهد.",
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+fun Section(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 8.dp),
+        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
     )
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String?, trailing: @Composable () -> Unit) {
+fun Note(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+fun NavRow(title: String, subtitle: String? = null, badge: Int = 0, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp)
-            if (subtitle != null) {
-                Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        trailing()
+        if (badge > 0) Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("$badge") }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateSafe() =
-    collectAsStateWithLifecycle()
+fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
 
-private val PROVIDERS = listOf("gemini" to "Gemini", "openai" to "OpenAI", "openrouter" to "OpenRouter")
+@Composable
+private fun StatusRow(title: String, ok: Boolean, detail: String? = null, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (ok) Icons.Filled.CheckCircle else Icons.Outlined.ErrorOutline, null,
+            tint = if (ok) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (!ok) TextButton(onClick = onClick) { Text(action, fontSize = 13.sp) }
+    }
+}
 
-private val DEFAULT_MODELS = mapOf(
-    "gemini" to "gemini-3.1-flash-lite",
-    "openai" to "gpt-4o-mini",
-    "openrouter" to "google/gemini-2.5-flash",
-)
+// ------------------------------------------------------------------------ home
 
-/** Special accesses Android only grants from a system screen (not a popup). */
-private val SPECIAL_ACCESS = listOf(
-    "دسترسی به همه‌ی فایل‌ها (جابه‌جایی Download→Music)" to android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-    "نصب برنامه‌های جدید" to android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-    "تغییر تنظیمات سیستم (آهنگ زنگ، روشنایی)" to android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
-    "مزاحم نشوید / سایلنت" to android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS,
-    "حذف از بهینه‌سازی باتری (سامسونگ سرویس را نکشد)" to android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-)
-
-private fun openSpecial(context: android.content.Context, action: String) {
-    val needsPackage = action != android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
-    val intent = android.content.Intent(action).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (needsPackage) intent.data = android.net.Uri.parse("package:${context.packageName}")
-    try {
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        context.startActivity(
-            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                .setData(android.net.Uri.parse("package:${context.packageName}"))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+@Composable
+private fun HomePage(onBack: () -> Unit, open: (String) -> Unit) {
+    val setup by SetupStatus.state.collectAsStateWithLifecycle()
+    var langDialog by remember { mutableStateOf(false) }
+    PageScaffold(stringResource(R.string.settings), onBack) {
+        Section(stringResource(R.string.sec_assistant))
+        NavRow(
+            stringResource(R.string.assistant_page),
+            if (setup.defaultAssistant) stringResource(R.string.assistant_is_default) else stringResource(R.string.assistant_not_default),
+        ) { open("assistant") }
+        HorizontalDivider()
+        NavRow(stringResource(R.string.voice_page), stringResource(R.string.voice_page_sub)) { open("voice") }
+        Section(stringResource(R.string.sec_permissions))
+        NavRow(
+            stringResource(R.string.setup_page),
+            if (setup.missing == 0) stringResource(R.string.setup_all_ok) else stringResource(R.string.setup_missing, setup.missing),
+            badge = setup.missing,
+        ) { open("setup") }
+        Section(stringResource(R.string.sec_language))
+        NavRow(stringResource(R.string.language), if (UiLang.isFa()) "فارسی" else "English") { langDialog = true }
+        Section(stringResource(R.string.sec_advanced))
+        NavRow(stringResource(R.string.advanced_page), stringResource(R.string.advanced_page_sub)) { open("advanced") }
+        Spacer(Modifier.height(16.dp))
+        Note("Jarvis ${ai.jarvis.app.BuildConfig.VERSION_NAME}")
+    }
+    if (langDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { langDialog = false },
+            title = { Text(stringResource(R.string.language)) },
+            text = {
+                Column {
+                    listOf(UiLang.EN to "English", UiLang.FA to "فارسی").forEach { (tag, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { langDialog = false; UiLang.set(tag) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = UiLang.current() == tag, onClick = { langDialog = false; UiLang.set(tag) })
+                            Text(label)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Note(stringResource(R.string.language_note))
+                }
+            },
+            confirmButton = {},
         )
     }
 }
+
+// ------------------------------------------------------------------- assistant
+
+@Composable
+private fun AssistantPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as JarvisApp
+    val s = app.settings
+    val scope = rememberCoroutineScope()
+    val setup by SetupStatus.state.collectAsStateWithLifecycle()
+    val userName by s.userName.collectAsState(initial = "")
+    val confirm by s.confirmRisky.collectAsState(initial = true)
+    val maxIt by s.maxIterations.collectAsState(initial = 40)
+    var name by remember(userName) { mutableStateOf(userName) }
+
+    PageScaffold(stringResource(R.string.assistant_page), onBack) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (setup.defaultAssistant) Icons.Filled.CheckCircle else Icons.Outlined.ErrorOutline, null,
+                        tint = if (setup.defaultAssistant) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (setup.defaultAssistant) stringResource(R.string.assistant_is_default) else stringResource(R.string.assistant_make_default),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                Note(stringResource(R.string.assistant_explain))
+                Button(onClick = { SetupStatus.openAssistantSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.assistant_open_settings))
+                }
+            }
+        }
+        Section(stringResource(R.string.samsung_side_key))
+        listOf(R.string.side_step_1, R.string.side_step_2, R.string.side_step_3, R.string.side_step_4).forEachIndexed { i, id ->
+            Text("${i + 1}. ${stringResource(id)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+        }
+        OutlinedButton(onClick = { SetupStatus.openSideKeySettings(context) }, modifier = Modifier.padding(top = 4.dp)) {
+            Text(stringResource(R.string.open_side_key))
+        }
+        Note(stringResource(R.string.side_key_other))
+
+        Section(stringResource(R.string.sec_behaviour))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; scope.launch { s.setUserName(it) } },
+            label = { Text(stringResource(R.string.your_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SwitchRow(stringResource(R.string.confirm_risky), stringResource(R.string.confirm_risky_sub), confirm) {
+            scope.launch { s.setConfirmRisky(it) }
+        }
+        Text(stringResource(R.string.max_steps, maxIt), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+        Slider(value = maxIt.toFloat(), onValueChange = { v -> scope.launch { s.setMaxIterations(v.toInt()) } }, valueRange = 5f..100f, steps = 18)
+    }
+}
+
+// ----------------------------------------------------------------------- voice
+
+@Composable
+private fun VoicePage(onBack: () -> Unit, openEnroll: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as JarvisApp
+    val s = app.settings
+    val scope = rememberCoroutineScope()
+    val stt by s.sttEngine.collectAsState(initial = "server")
+    val voiceMode by s.voiceMode.collectAsState(initial = "auto")
+    val ttsVoice by s.ttsVoice.collectAsState(initial = "Charon")
+    val wake by s.wakeWord.collectAsState(initial = false)
+    val thr by s.wakeThreshold.collectAsState(initial = 0.5f)
+    val screenOnly by s.wakeScreenOnly.collectAsState(initial = false)
+    val charging by s.wakeChargingOnly.collectAsState(initial = false)
+    val profile by s.wakeProfile.collectAsState(initial = "")
+    val stopListen by s.stopListen.collectAsState(initial = true)
+    val speak by s.speakReplies.collectAsState(initial = true)
+
+    fun rearm() = scope.launch {
+        if (s.snapshot().wakeWord) VoiceAssistantService.arm(context) else VoiceAssistantService.shutdown(context)
+    }
+
+    PageScaffold(stringResource(R.string.voice_page), onBack) {
+        Section(stringResource(R.string.speech_recognition))
+        listOf("server" to R.string.stt_server, "android" to R.string.stt_android).forEach { (id, label) ->
+            Row(
+                Modifier.fillMaxWidth().clickable { scope.launch { s.setSttEngine(id) } }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = stt == id, onClick = { scope.launch { s.setSttEngine(id) } })
+                Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Note(stringResource(R.string.stt_note))
+
+        Section(stringResource(R.string.voice_output))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("auto" to R.string.tts_auto, "server" to R.string.tts_server, "android" to R.string.tts_android).forEach { (id, label) ->
+                FilterChip(selected = voiceMode == id, onClick = { scope.launch { s.setVoiceMode(id) } }, label = { Text(stringResource(label)) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Charon", "Puck", "Kore", "Aoede").forEach { v ->
+                FilterChip(selected = ttsVoice == v, onClick = { scope.launch { s.setTtsVoice(v) } }, label = { Text(v) })
+            }
+        }
+        TextButton(onClick = {
+            scope.launch {
+                val sp = ai.jarvis.app.voice.Speaker(context.applicationContext, app.bridge)
+                val snap = s.snapshot()
+                sp.speak("سلام ${snap.userName}! من جارویس هستم.", snap)
+                sp.shutdown()
+            }
+        }) { Text(stringResource(R.string.test_voice)) }
+        SwitchRow(stringResource(R.string.speak_typed), null, speak) { scope.launch { s.setSpeakReplies(it) } }
+
+        Section(stringResource(R.string.wake_section))
+        SwitchRow(stringResource(R.string.wake_title), stringResource(R.string.wake_sub), wake) { on ->
+            scope.launch { s.setWakeWord(on); rearm() }
+        }
+        if (wake) {
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.wake_mic_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            NavRow(
+                stringResource(R.string.voice_training),
+                if (profile.isNotBlank()) stringResource(R.string.voice_training_done) else stringResource(R.string.voice_training_todo),
+                onClick = openEnroll,
+            )
+            SwitchRow(stringResource(R.string.wake_screen_only), null, screenOnly) { scope.launch { s.setWakeScreenOnly(it); rearm() } }
+            SwitchRow(stringResource(R.string.wake_charging_only), null, charging) { scope.launch { s.setWakeChargingOnly(it); rearm() } }
+            Text(stringResource(R.string.sensitivity, "%.2f".format(thr)), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+            Slider(value = thr, onValueChange = { v -> scope.launch { s.setWakeThreshold(v) } }, onValueChangeFinished = { rearm() }, valueRange = 0.2f..0.9f)
+            Note(stringResource(R.string.sensitivity_note))
+        }
+
+        Section(stringResource(R.string.during_tasks))
+        SwitchRow(stringResource(R.string.stop_listen), stringResource(R.string.stop_listen_sub), stopListen) { scope.launch { s.setStopListen(it) } }
+    }
+}
+
+// ----------------------------------------------------------------------- setup
+
+@Composable
+private fun SetupPage(onBack: () -> Unit, onRequestPermissions: () -> Unit) {
+    val context = LocalContext.current
+    val st by SetupStatus.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { SetupStatus.refresh(context) }
+    PageScaffold(stringResource(R.string.setup_page), onBack) {
+        Section(stringResource(R.string.setup_required))
+        StatusRow(
+            stringResource(R.string.perm_accessibility),
+            st.accessibility == SetupStatus.Access.ON,
+            when (st.accessibility) {
+                SetupStatus.Access.ON -> stringResource(R.string.perm_on)
+                SetupStatus.Access.ENABLED_NOT_RUNNING -> stringResource(R.string.acc_enabled_not_running)
+                SetupStatus.Access.OFF -> stringResource(R.string.acc_off_detail)
+            },
+            stringResource(R.string.open),
+        ) { SetupStatus.openAccessibility(context) }
+        if (st.accessibility != SetupStatus.Access.ON) {
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Note(stringResource(R.string.acc_restricted_help))
+                    if (st.accessibility == SetupStatus.Access.ENABLED_NOT_RUNNING) Note(stringResource(R.string.acc_killed_help))
+                    TextButton(onClick = { SetupStatus.openAppDetails(context) }) { Text(stringResource(R.string.open_app_info)) }
+                }
+            }
+        }
+        StatusRow(stringResource(R.string.perm_mic), st.mic, null, stringResource(R.string.allow), onRequestPermissions)
+        Section(stringResource(R.string.setup_recommended))
+        StatusRow(stringResource(R.string.perm_default_assistant), st.defaultAssistant, stringResource(R.string.perm_default_assistant_sub), stringResource(R.string.open)) {
+            SetupStatus.openAssistantSettings(context)
+        }
+        StatusRow(stringResource(R.string.perm_notifications), st.notifications, null, stringResource(R.string.allow), onRequestPermissions)
+        StatusRow(stringResource(R.string.perm_phone_sms), st.phoneSms, null, stringResource(R.string.allow), onRequestPermissions)
+        StatusRow(stringResource(R.string.perm_contacts), st.contacts, null, stringResource(R.string.allow), onRequestPermissions)
+        StatusRow(stringResource(R.string.perm_battery), st.battery, stringResource(R.string.perm_battery_sub), stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        }
+        Section(stringResource(R.string.setup_optional))
+        StatusRow(stringResource(R.string.perm_overlay), st.overlay, stringResource(R.string.perm_overlay_sub), stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        }
+        StatusRow(stringResource(R.string.perm_files), st.allFiles, null, stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+        }
+        StatusRow(stringResource(R.string.perm_write_settings), st.writeSettings, null, stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_MANAGE_WRITE_SETTINGS)
+        }
+        StatusRow(stringResource(R.string.perm_dnd), st.dnd, null, stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        }
+        StatusRow(stringResource(R.string.perm_install), st.installApps, null, stringResource(R.string.open)) {
+            SetupStatus.openSpecial(context, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+        }
+    }
+}
+
+// -------------------------------------------------------------------- advanced
+
+@Composable
+private fun AdvancedPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as JarvisApp
+    val s = app.settings
+    val scope = rememberCoroutineScope()
+    var serverUrl by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf("gemini") }
+    var key by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val snap = s.snapshot()
+        serverUrl = snap.serverUrl; token = snap.deviceToken; provider = snap.aiProvider; key = snap.aiKey; model = snap.aiModel
+    }
+    PageScaffold(stringResource(R.string.advanced_page), onBack) {
+        Section(stringResource(R.string.server))
+        OutlinedTextField(
+            serverUrl, { serverUrl = it }, label = { Text(stringResource(R.string.server_url)) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+        )
+        OutlinedTextField(
+            token, { token = it }, label = { Text(stringResource(R.string.device_token)) }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Section(stringResource(R.string.ai_brain))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("gemini" to "Gemini", "openai" to "OpenAI", "openrouter" to "OpenRouter").forEach { (id, label) ->
+                FilterChip(selected = provider == id, onClick = { provider = id }, label = { Text(label) })
+            }
+        }
+        OutlinedTextField(
+            key, { key = it }, label = { Text(stringResource(R.string.api_key)) }, placeholder = { Text(stringResource(R.string.api_key_hint)) },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        OutlinedTextField(model, { model = it }, label = { Text(stringResource(R.string.model_optional)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Note(stringResource(R.string.key_note))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                scope.launch {
+                    s.setServerUrl(serverUrl); s.setDeviceToken(token); s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
+                    result = context.getString(R.string.saved)
+                }
+            }) { Text(stringResource(R.string.save)) }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    s.setServerUrl(serverUrl); s.setDeviceToken(token); s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
+                    result = context.getString(R.string.checking)
+                    result = app.bridge.health().message
+                }
+            }) { Text(stringResource(R.string.test_connection)) }
+        }
+        result?.let { Note(it) }
+    }
+}
+
+@Suppress("unused")
+private fun Context.str(id: Int) = getString(id)

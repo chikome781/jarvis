@@ -1,6 +1,6 @@
 {
   "name": "jarvis-bridge",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
   "description": "Jarvis relay server: the brain. Holds the model key, turns free-form Persian/English utterances into validated device action plans.",

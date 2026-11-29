@@ -336,6 +336,7 @@ class DeviceActions(private val context: Context) {
 
     /** Saves a downloaded file into the public Downloads collection. */
     fun saveToDownloads(displayName: String, mime: String, bytes: ByteArray): Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mime)

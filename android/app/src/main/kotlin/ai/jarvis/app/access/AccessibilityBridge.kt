@@ -40,6 +40,14 @@ class AccessibilityBridge : AccessibilityService() {
 
         instance = this
         connected.value = true
+        runCatching { ai.jarvis.app.ui.SetupStatus.refresh(this) }
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        connected.value = false
+        instance = null
+        runCatching { ai.jarvis.app.ui.SetupStatus.refresh(this) }
+        return super.onUnbind(intent)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -53,6 +61,7 @@ class AccessibilityBridge : AccessibilityService() {
     override fun onDestroy() {
         connected.value = false
         instance = null
+        runCatching { ai.jarvis.app.ui.SetupStatus.refresh(this) }
         super.onDestroy()
     }
 

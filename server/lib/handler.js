@@ -7,6 +7,8 @@ import { validatePlan, validateStepResponse } from './validate.js';
 import { newRequestId, log, logUtterance } from './log.js';
 import { conversePrompt, converseSchema, buildConverseUser, validateConverse, detectGoodbye, salvageConverse } from './converse.js';
 import { synthesize, MAX_TTS_CHARS, ttsModels } from './tts.js';
+import { geminiProvider } from './providers/gemini.js';
+import { readAudio, isSilent, sttPrompt, sttSchema, converseAudioPrompt, converseAudioUser, cleanTranscript, normLang } from './stt.js';
 
 /**
  * The HTTP layer, framework-free so it runs identically on Vercel Functions,
@@ -326,8 +328,8 @@ export async function handleHealth(req, res) {
     ok: true,
     ...(models ? { models } : {}),
     service: 'jarvis-bridge',
-    version: '3.0.0',
-    endpoints: ['/api/plan', '/api/converse', '/api/tts', '/api/health'],
+    version: '3.1.0',
+    endpoints: ['/api/plan', '/api/converse', '/api/stt', '/api/tts', '/api/health'],
     tts_models: ttsModels(),
     provider: providerName,
     model: sel.model || process.env[`${providerName.toUpperCase()}_MODEL`] || null,
@@ -447,11 +449,21 @@ export async function handleConverse(req, res) {
 
   const utterance = typeof body.utterance === 'string' ? body.utterance.trim() : '';
   const maxChars = Number(process.env.MAX_UTTERANCE_CHARS || 2000);
-  if (!utterance) { json(res, 400, { error: 'missing_utterance' }, headers); return; }
-  if (utterance.length > maxChars) { json(res, 413, { error: 'utterance_too_long', max: maxChars }, headers); return; }
   const locale = typeof body.locale === 'string' ? body.locale.slice(0, 12) : 'fa-IR';
   const userName = typeof body.userName === 'string' && body.userName.trim() ? body.userName.trim().slice(0, 40) : 'عرفان';
   const history = sanitizeHistory(body.history);
+
+  // v3.1: the phone may send the recorded audio instead of text. Gemini
+  // transcribes it and answers in the same call.
+  const audio = readAudio(body);
+  if (audio.error) { json(res, audio.status, { error: audio.error }, headers); return; }
+  if (!utterance && audio.audio) {
+    await converseFromAudio({ req, res, requestId, started, sel, headers, audio, locale, userName, history });
+    return;
+  }
+
+  if (!utterance) { json(res, 400, { error: 'missing_utterance' }, headers); return; }
+  if (utterance.length > maxChars) { json(res, 413, { error: 'utterance_too_long', max: maxChars }, headers); return; }
   logUtterance(requestId, utterance);
 
   // Fast path: a bare goodbye ends the session without a model call.
@@ -555,4 +567,125 @@ function useConverseSchema(req) {
   if (h === '1') return true;
   if (h === '0') return false;
   return process.env.CONVERSE_SCHEMA === '1';
+}
+
+
+/** Gemini key + model for audio work: the app's key only when its provider is gemini. */
+function audioModelFor(sel, kind) {
+  const appKey = sel.providerName === 'gemini' ? sel.apiKey : null;
+  const envModel = kind === 'stt' ? process.env.GEMINI_STT_MODEL : process.env.GEMINI_AUDIO_MODEL;
+  const model = envModel || (sel.providerName === 'gemini' && sel.model) || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+  return { apiKey: appKey, model };
+}
+
+async function transcribe({ sel, audio, timeoutMs }) {
+  const { apiKey, model } = audioModelFor(sel, 'stt');
+  const r = await geminiProvider.generatePlan({
+    system: sttPrompt(),
+    user: 'Transcribe the attached audio.',
+    schema: sttSchema(),
+    image: { mime: audio.mime, data: audio.audio },
+    apiKey, model, temperature: 0, maxOutputTokens: 600, timeoutMs,
+  });
+  const transcript = cleanTranscript(r.json?.transcript);
+  return { transcript, lang: normLang(r.json?.lang, transcript), model: r.model };
+}
+
+async function converseFromAudio({ res, requestId, started, sel, headers, audio, locale, userName, history }) {
+  if (!(sel.providerName === 'gemini' && sel.apiKey) && !process.env.GEMINI_API_KEY) {
+    json(res, 500, { error: 'server_misconfigured', message: 'Speech recognition needs GEMINI_API_KEY on the server.' }, headers);
+    return;
+  }
+  if (isSilent(audio.audio)) {
+    log('info', 'converse_audio_silent', { requestId });
+    json(res, 200, { requestId, mode: 'converse', transcript: '', lang: '', empty: true, reply_text: '', intent: 'chat', task_goal: '', end_conversation: false, provider: 'local', model: 'vad' }, headers);
+    return;
+  }
+  const { apiKey, model } = audioModelFor(sel, 'converse');
+  const call = (timeoutMs) => geminiProvider.generatePlan({
+    system: converseAudioPrompt({ locale, userName }),
+    user: converseAudioUser({ history }),
+    schema: null,
+    image: { mime: audio.mime, data: audio.audio },
+    apiKey, model, temperature: 0.3, maxOutputTokens: 900, timeoutMs,
+  });
+  let result;
+  try {
+    try {
+      result = await call(Number(process.env.CONVERSE_AUDIO_TIMEOUT_MS || 10000));
+    } catch (err) {
+      if (!['bad_json', 'empty_response', 'timeout'].includes(err.code)) throw err;
+      const salvaged = err.code === 'bad_json' ? salvageConverse(err.raw) : null;
+      const t = err.code === 'bad_json' ? /"transcript"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(String(err.raw || '')) : null;
+      if (salvaged && t) {
+        result = { json: { ...salvaged, transcript: JSON.parse(`"${t[1]}"`) }, model: 'salvaged' };
+      } else {
+        log('warn', 'converse_audio_retry', { requestId, code: err.code });
+        result = await call(Number(process.env.MODEL_TIMEOUT_MS || 15000));
+      }
+    }
+  } catch (err) {
+    const code = err.code || 'provider_error';
+    log('error', 'converse_audio_failed', { requestId, code, detail: err.message, ms: Date.now() - started });
+    const status = code === 'rate_limited' ? 429 : code === 'timeout' ? 504 : 502;
+    json(res, status, { error: code, message: errorMessage(code, err.message), detail: String(err.message || '').slice(0, 300), requestId }, headers);
+    return;
+  }
+  const transcript = cleanTranscript(result.json?.transcript);
+  const lang = normLang(result.json?.lang, transcript);
+  logUtterance(requestId, transcript);
+  if (!transcript) {
+    log('info', 'converse_audio_empty', { requestId, ms: Date.now() - started });
+    json(res, 200, { requestId, mode: 'converse', transcript: '', lang: '', empty: true, reply_text: '', intent: 'chat', task_goal: '', end_conversation: false, provider: 'gemini', model: result.model }, headers);
+    return;
+  }
+  let out;
+  if (detectGoodbye(transcript)) {
+    out = { reply_text: lang === 'en' ? 'Bye! Call me anytime.' : `خدانگهدار ${userName}! هر وقت کارم داشتی صدام کن.`, intent: 'chat', task_goal: '', end_conversation: true };
+  } else {
+    out = validateConverse(result.json, transcript);
+  }
+  log('info', 'converse_audio_ok', { requestId, intent: out.intent, end: out.end_conversation, model: result.model, lang, ms: Date.now() - started });
+  json(res, 200, { requestId, mode: 'converse', transcript, lang, empty: false, ...out, provider: 'gemini', model: result.model, usage: result.usage || {} }, headers);
+}
+
+/**
+ * POST /api/stt — transcription only (yes/no answers, «وایسا» while a task
+ * runs, the Android-recognizer fallback check).
+ * Request: { audio: base64, audioMime? }  Response: { transcript, lang, empty }
+ */
+export async function handleStt(req, res) {
+  const requestId = newRequestId();
+  const started = Date.now();
+  const cors = corsHeaders(req);
+  const pf = await preflight(req, res, { requestId, cors, needModelKey: false });
+  if (!pf) return;
+  const { sel, headers, body } = pf;
+  const audio = readAudio(body);
+  if (audio.error) { json(res, audio.status, { error: audio.error }, headers); return; }
+  if (!audio.audio) { json(res, 400, { error: 'missing_audio' }, headers); return; }
+  if (!(sel.providerName === 'gemini' && sel.apiKey) && !process.env.GEMINI_API_KEY) {
+    json(res, 500, { error: 'server_misconfigured', message: 'Speech recognition needs GEMINI_API_KEY on the server.' }, headers);
+    return;
+  }
+  if (isSilent(audio.audio)) {
+    json(res, 200, { requestId, transcript: '', lang: '', empty: true, model: 'vad' }, headers);
+    return;
+  }
+  try {
+    let out;
+    try {
+      out = await transcribe({ sel, audio, timeoutMs: Number(process.env.STT_TIMEOUT_MS || 7000) });
+    } catch (err) {
+      if (!['bad_json', 'empty_response', 'timeout'].includes(err.code)) throw err;
+      out = await transcribe({ sel, audio, timeoutMs: Number(process.env.MODEL_TIMEOUT_MS || 15000) });
+    }
+    log('info', 'stt_ok', { requestId, chars: out.transcript.length, lang: out.lang, model: out.model, ms: Date.now() - started });
+    json(res, 200, { requestId, transcript: out.transcript, lang: out.lang, empty: !out.transcript, model: out.model }, headers);
+  } catch (err) {
+    const code = err.code || 'provider_error';
+    log('error', 'stt_failed', { requestId, code, detail: err.message, ms: Date.now() - started });
+    const status = code === 'rate_limited' ? 429 : code === 'timeout' ? 504 : 502;
+    json(res, status, { error: code, message: errorMessage(code, err.message), detail: String(err.message || '').slice(0, 300), requestId }, headers);
+  }
 }

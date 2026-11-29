@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { handlePlan, handleHealth, handleConverse, handleTts } from './lib/handler.js';
+import { handlePlan, handleHealth, handleConverse, handleTts, handleStt } from './lib/handler.js';
 import resolveAudio from './api/resolve-audio.js';
 
 /**
@@ -35,10 +35,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/health') return await handleHealth(req, res);
     if (url.pathname === '/api/converse') return await handleConverse(req, res);
     if (url.pathname === '/api/tts') return await handleTts(req, res);
+    if (url.pathname === '/api/stt') return await handleStt(req, res);
     if (url.pathname === '/api/resolve-audio') return await resolveAudio(req, res);
     res.statusCode = 404;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ error: 'not_found', routes: ['/api/plan', '/api/health', '/api/resolve-audio'] }));
+    res.end(JSON.stringify({ error: 'not_found', routes: ['/api/plan', '/api/converse', '/api/stt', '/api/tts', '/api/health', '/api/resolve-audio'] }));
   } catch (err) {
     console.error(err);
     res.statusCode = 500;

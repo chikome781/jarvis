@@ -9,6 +9,7 @@ import ai.jarvis.core.Planner
 import ai.jarvis.core.Conversant
 import ai.jarvis.core.ConverseRequest
 import ai.jarvis.core.ConverseResponse
+import ai.jarvis.core.SttResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -92,6 +93,42 @@ class BridgeClient(private val settings: SettingsProvider) : Planner, Conversant
             if (!response.isSuccessful) throw BridgeException(describeError(response.code, text))
             try {
                 json.decodeFromString(ConverseResponse.serializer(), text)
+            } catch (e: Exception) {
+                throw BridgeException("پاسخ سرور قابل خواندن نبود: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * v3.1: one spoken turn from recorded audio — the server transcribes
+     * (Persian-first) and answers in the same call.
+     */
+    suspend fun converseAudio(wav: ByteArray, history: List<ai.jarvis.core.Turn>, locale: String, userName: String): ConverseResponse =
+        converse(
+            ConverseRequest(
+                utterance = "", history = history, locale = locale, userName = userName,
+                audio = java.util.Base64.getEncoder().encodeToString(wav), audioMime = "audio/wav",
+            ),
+        )
+
+    /** v3.1: transcription only (POST /api/stt). */
+    suspend fun stt(wav: ByteArray): SttResponse = withContext(Dispatchers.IO) {
+        val snap = checkedSnapshot()
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("audio", kotlinx.serialization.json.JsonPrimitive(java.util.Base64.getEncoder().encodeToString(wav)))
+            put("audioMime", kotlinx.serialization.json.JsonPrimitive("audio/wav"))
+        }.toString().toRequestBody(JSON)
+        val httpRequest = Request.Builder()
+            .url("${snap.serverUrl}/api/stt")
+            .addHeader("Authorization", "Bearer ${snap.deviceToken}")
+            .withAiHeaders(snap)
+            .post(payload)
+            .build()
+        http.newCall(httpRequest).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw BridgeException(describeError(response.code, text))
+            try {
+                json.decodeFromString(SttResponse.serializer(), text)
             } catch (e: Exception) {
                 throw BridgeException("پاسخ سرور قابل خواندن نبود: ${e.message}")
             }

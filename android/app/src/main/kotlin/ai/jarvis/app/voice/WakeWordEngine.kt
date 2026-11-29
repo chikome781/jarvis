@@ -7,8 +7,10 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
+import ai.jarvis.core.voice.WakeProfile
 import ai.jarvis.core.voice.WakeTrigger
 import ai.jarvis.core.voice.WakeWordDetector
+import ai.jarvis.core.voice.offerPersonal
 
 /**
  * Always-on "Hey Jarvis" listener (v3.0).
@@ -31,13 +33,7 @@ class WakeWordEngine(private val context: Context) {
 
     private fun ensureDetector(): WakeWordDetector {
         detector?.let { return it }
-        fun asset(name: String) = context.assets.open("wake/$name").use { it.readBytes() }
-        val d = WakeWordDetector(
-            asset("melspectrogram.onnx"),
-            asset("embedding_model.onnx"),
-            asset("hey_jarvis_v0.1.onnx"),
-            threads = 1,
-        )
+        val d = createDetector(context)
         detector = d
         return d
     }
@@ -50,7 +46,7 @@ class WakeWordEngine(private val context: Context) {
      * SpeechRecognizer immediately.
      */
     @SuppressLint("MissingPermission")
-    fun start(threshold: Float, onWake: () -> Unit, onError: (String) -> Unit) {
+    fun start(threshold: Float, profile: WakeProfile? = null, onWake: () -> Unit, onError: (String) -> Unit) {
         if (running) return
         running = true
         trigger.threshold = threshold
@@ -84,7 +80,7 @@ class WakeWordEngine(private val context: Context) {
                     if (n <= 0) { Thread.sleep(20); continue }
                     val score = d.accept(buf, 0, n)
                     if (score >= 0f) lastScore = score
-                    if (trigger.offer(score)) {
+                    if (trigger.offerPersonal(score, profile) { d.embeddingSummary() }) {
                         Log.i(TAG, "wake score=$score")
                         woke = true
                         break
@@ -116,5 +112,17 @@ class WakeWordEngine(private val context: Context) {
         detector = null
     }
 
-    companion object { private const val TAG = "JarvisWake" }
+    companion object {
+        private const val TAG = "JarvisWake"
+
+        fun createDetector(context: Context): WakeWordDetector {
+            fun asset(name: String) = context.assets.open("wake/$name").use { it.readBytes() }
+            return WakeWordDetector(
+                asset("melspectrogram.onnx"),
+                asset("embedding_model.onnx"),
+                asset("hey_jarvis_v0.1.onnx"),
+                threads = 1,
+            )
+        }
+    }
 }

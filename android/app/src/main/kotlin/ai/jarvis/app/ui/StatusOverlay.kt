@@ -35,6 +35,20 @@ object StatusOverlay {
     private var view: TextView? = null
     private var wm: WindowManager? = null
 
+    /** v3.1: set by MainActivity — no pill on top of Jarvis's own screen. */
+    @Volatile var appVisible: Boolean = false
+        set(value) { field = value; update(ai.jarvis.app.conversation.VoiceSession.state.value) }
+
+    /**
+     * v3.1: shows the pill only when it helps — a conversation or task is
+     * running AND neither the Jarvis app nor the assistant overlay is on screen.
+     */
+    fun update(s: ai.jarvis.app.conversation.VoiceSession.State) {
+        val overlay = ai.jarvis.app.conversation.VoiceSession.overlayVisible.value
+        if (!s.phase.active || appVisible || overlay) hide()
+        else show(ai.jarvis.app.conversation.VoiceSession.describe(s))
+    }
+
     fun show(text: String) = main.post { showNow(text) }
 
     fun hide() = main.post { hideNow() }
@@ -58,15 +72,22 @@ object StatusOverlay {
         val tv = TextView(ctx).apply {
             this.text = text
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 2
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.8f).toInt()
-            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.62f).toInt()
+            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
+            compoundDrawablePadding = dp(6f)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(124, 160, 255))
+                    setSize(dp(7f), dp(7f))
+                }, null, null, null,
+            )
             background = GradientDrawable().apply {
-                cornerRadius = dp(18f).toFloat()
-                setColor(Color.argb(205, 20, 24, 38))
-                setStroke(dp(1f), Color.argb(200, 90, 200, 255))
+                cornerRadius = dp(14f).toFloat()
+                setColor(Color.argb(225, 24, 26, 32))
             }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
@@ -79,9 +100,12 @@ object StatusOverlay {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
+            // Just below the status bar, so it never covers the clock/icons or
+            // an app's title bar for long (a single compact line).
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(34f)
-            alpha = 0.92f
+            val sb = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(28f)) + dp(4f)
+            alpha = 0.95f
         }
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         try {

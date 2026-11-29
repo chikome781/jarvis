@@ -1,106 +1,137 @@
 package ai.jarvis.app.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ai.jarvis.app.JarvisApp
+import ai.jarvis.app.conversation.VoiceAssistantService
 import ai.jarvis.app.ui.theme.JarvisTheme
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+/**
+ * v3.1: AppCompatActivity so the per-app language (English default / Persian)
+ * works on every Android version; edge-to-edge with real insets.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private var talkAfterGrant = false
 
     private val requestPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
-        // v3.0: once the microphone is allowed, arm "Hey Jarvis".
-        if (results[android.Manifest.permission.RECORD_AUDIO] == true) armVoice()
+        SetupStatus.refresh(this)
+        if (results[Manifest.permission.RECORD_AUDIO] == true) {
+            if (talkAfterGrant) VoiceAssistantService.converseNow(this)
+            else armIfEnabled()
+        }
+        talkAfterGrant = false
     }
 
-    private fun armVoice() {
-        ai.jarvis.app.conversation.VoiceAssistantService.arm(this)
+    private fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun armIfEnabled() {
+        val app = application as JarvisApp
+        lifecycleScope.launch { if (app.settings.snapshot().wakeWord && hasMic()) VoiceAssistantService.arm(this@MainActivity) }
     }
 
-    private fun handleVoiceIntent(intent: android.content.Intent?) {
-        val i = intent ?: return
-        val wantsTalk = i.getBooleanExtra("start_conversation", false) ||
-            i.getBooleanExtra("start_listening", false) ||
-            i.action == android.content.Intent.ACTION_ASSIST ||
-            i.action == android.content.Intent.ACTION_VOICE_COMMAND
-        if (wantsTalk) {
-            ai.jarvis.app.conversation.VoiceAssistantService.converseNow(this)
-            // Get out of the way so the user sees the phone, like Siri.
-            if (i.getBooleanExtra("start_conversation", false)) moveTaskToBack(true)
-        } else if (i.getBooleanExtra("arm_wake", false)) {
-            armVoice()
+    private fun talk() {
+        if (hasMic()) VoiceAssistantService.converseNow(this)
+        else {
+            talkAfterGrant = true
+            requestPermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
         }
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    private fun handleVoiceIntent(intent: Intent?) {
+        val i = intent ?: return
+        val wantsTalk = i.getBooleanExtra("start_conversation", false) ||
+            i.getBooleanExtra("start_listening", false) ||
+            i.action == Intent.ACTION_ASSIST ||
+            i.action == Intent.ACTION_VOICE_COMMAND
+        if (wantsTalk) {
+            talk()
+            // Tile: get out of the way so the user sees the phone, like Siri.
+            if (i.getBooleanExtra("start_conversation", false)) moveTaskToBack(true)
+        } else if (i.getBooleanExtra("arm_wake", false)) {
+            armIfEnabled()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleVoiceIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        StatusOverlay.appVisible = true
+    }
+
+    override fun onStop() {
+        StatusOverlay.appVisible = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        // Arming from the foreground is what Android allows for a mic service.
-        val app = application as ai.jarvis.app.JarvisApp
-        lifecycleScope.launch {
-            if (app.settings.snapshot().wakeWord) armVoice()
-        }
+        // Every permission card is re-read whenever the user comes back from Settings.
+        SetupStatus.refresh(this)
+        armIfEnabled()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiLang.ensureDefault()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleVoiceIntent(intent)
+        SetupStatus.watch(this)
+        SetupStatus.refresh(this)
+        if (savedInstanceState == null) handleVoiceIntent(intent)
 
         setContent {
             JarvisTheme {
                 val vm: AgentViewModel = viewModel()
-                val state by vm.messages.collectAsStateWithLifecycle()
                 val running by vm.running.collectAsStateWithLifecycle()
                 val confirm by vm.pendingConfirm.collectAsStateWithLifecycle()
                 val question by vm.pendingQuestion.collectAsStateWithLifecycle()
-                val health by vm.health.collectAsStateWithLifecycle()
 
                 JarvisApp(
-                    messages = state,
                     running = running,
                     pendingConfirm = confirm,
                     pendingQuestion = question,
-                    health = health,
-                    voice = vm.voice,
                     onSubmit = vm::submit,
                     onStop = vm::stop,
-                    onListen = vm::startListening,
-                    onStopListening = vm::stopListening,
+                    onMic = ::talk,
+                    onEndVoice = { VoiceAssistantService.end(this) },
                     onConfirm = vm::answerConfirm,
                     onAnswer = vm::answerQuestion,
-                    onTestConnection = vm::testConnection,
-                    onClearHealth = vm::clearHealth,
                     onClearTranscript = vm::clearTranscript,
                     onRequestPermissions = {
                         requestPermissions.launch(
                             arrayOf(
-                                android.Manifest.permission.RECORD_AUDIO,
-                                android.Manifest.permission.CALL_PHONE,
-                                android.Manifest.permission.SEND_SMS,
-                                android.Manifest.permission.READ_CONTACTS,
-                                android.Manifest.permission.POST_NOTIFICATIONS,
-                                android.Manifest.permission.READ_PHONE_STATE,
-                                android.Manifest.permission.READ_CALL_LOG,
-                                android.Manifest.permission.ANSWER_PHONE_CALLS,
-                                android.Manifest.permission.CAMERA,
-                                android.Manifest.permission.READ_CALENDAR,
-                                android.Manifest.permission.WRITE_CALENDAR,
-                                android.Manifest.permission.READ_MEDIA_AUDIO,
-                                android.Manifest.permission.READ_MEDIA_IMAGES,
-                                android.Manifest.permission.READ_MEDIA_VIDEO,
+                                Manifest.permission.RECORD_AUDIO,
+                                Manifest.permission.CALL_PHONE,
+                                Manifest.permission.SEND_SMS,
+                                Manifest.permission.READ_CONTACTS,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                                Manifest.permission.READ_PHONE_STATE,
+                                Manifest.permission.READ_CALL_LOG,
+                                Manifest.permission.ANSWER_PHONE_CALLS,
+                                Manifest.permission.CAMERA,
+                                Manifest.permission.READ_CALENDAR,
+                                Manifest.permission.WRITE_CALENDAR,
+                                Manifest.permission.READ_MEDIA_AUDIO,
+                                Manifest.permission.READ_MEDIA_IMAGES,
+                                Manifest.permission.READ_MEDIA_VIDEO,
                             ),
                         )
                     },

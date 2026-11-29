@@ -42,15 +42,20 @@ export function converseSchema() {
 }
 
 export function conversePrompt({ locale = 'fa-IR', userName = 'عرفان', now = new Date() } = {}) {
-  const fa = String(locale).startsWith('fa');
-  const lang = fa ? 'Persian (فارسی، محاوره‌ای و طبیعی)' : 'English';
+  // v3.1: the reply follows the language the user actually spoke. Persian
+  // (colloquial) is the default; English only when he speaks English.
+  const fa = !String(locale).startsWith('en');
+  const lang = fa
+    ? 'colloquial spoken Persian (فارسی محاوره‌ای). Reply in English ONLY if the user\'s last utterance was in English; Persian mixed with English words is Persian'
+    : 'English, unless the user speaks Persian — then colloquial Persian';
   let tehran = '';
   try {
     tehran = now.toLocaleString('en-GB', { timeZone: 'Asia/Tehran', dateStyle: 'full', timeStyle: 'short' });
   } catch { tehran = now.toISOString(); }
 
   return `You are Jarvis (جارویس), ${userName}'s personal voice assistant living on his Android phone (Galaxy A15).
-You are in a hands-free spoken conversation, like Gemini Live or Siri. Speak ${lang}.
+You are in a hands-free spoken conversation, like Gemini Live or Siri. Language: ${lang}.
+Never answer a Persian sentence in English.
 
 تو «جارویس» هستی، دستیار صوتی شخصی ${userName}. لحنت گرم، صمیمی، کوتاه و طبیعی است؛ مثل یک دوست باهوش که حرف می‌زند، نه یک گزارش.
 - کاربر را «${userName}» صدا بزن، ولی نه در هر جمله؛ گاهی.

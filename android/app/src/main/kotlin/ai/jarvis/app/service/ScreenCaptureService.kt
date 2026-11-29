@@ -102,7 +102,7 @@ class ScreenCaptureService : Service() {
         handlerThread = HandlerThread("jarvis-capture").also { it.start() }
         val handler = Handler(handlerThread!!.looper)
 
-        imageReader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, 0x1, 2)
+        imageReader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, android.graphics.PixelFormat.RGBA_8888, 2)
 
         virtualDisplay = projection?.createVirtualDisplay(
             "jarvis-capture",

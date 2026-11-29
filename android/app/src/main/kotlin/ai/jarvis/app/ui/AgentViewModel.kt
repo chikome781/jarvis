@@ -14,7 +14,9 @@ import ai.jarvis.app.exec.MediaActions
 import ai.jarvis.app.exec.ScreenController
 import ai.jarvis.app.exec.SocialActions
 import ai.jarvis.app.net.HealthResult
-import ai.jarvis.app.voice.VoiceController
+import ai.jarvis.app.conversation.StepLabels
+import ai.jarvis.app.conversation.VoiceSession
+import ai.jarvis.core.ConverseRequest
 import ai.jarvis.core.AgentLoop
 import ai.jarvis.core.Device
 import ai.jarvis.core.RunResult
@@ -46,7 +48,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = jarvis.settings
     private val bridge = jarvis.bridge
 
-    val voice = VoiceController(app)
+    private val speaker by lazy { ai.jarvis.app.voice.Speaker(app, bridge) }
 
     private val deviceActions = DeviceActions(app)
     private val comms = CommsActions(app)
@@ -66,15 +68,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ state
 
-    data class Message(val from: String, val text: String, val kind: Kind = Kind.NORMAL) {
-        enum class Kind { NORMAL, ERROR, STEP, SUCCESS }
-    }
-
     data class PendingConfirm(val step: Step, val deferred: CompletableDeferred<Boolean>)
     data class PendingQuestion(val question: String, val options: List<String>, val secret: Boolean, val deferred: CompletableDeferred<String?>)
-
-    private val _messages = MutableStateFlow<List<Message>>(emptyList())
-    val messages: StateFlow<List<Message>> = _messages.asStateFlow()
 
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
@@ -90,6 +85,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
     private val history = mutableListOf<Turn>()
+    private var lastFa = true
 
     // ------------------------------------------------------------------- loop
 
@@ -106,9 +102,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ui = object : Ui {
         override suspend fun say(text: String) {
-            addMessage(Message("jarvis", text))
-            val snap = settings.snapshot()
-            if (snap.speakReplies) voice.speak(text, snap.locale)
+            VoiceSession.set(VoiceSession.Phase.ACTING, text)
         }
 
         override suspend fun askUser(question: String, options: List<String>, secret: Boolean): String? {
@@ -118,39 +112,73 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override suspend fun onStep(step: Step, outcome: StepOutcome) {
-            val label = describeStep(step)
-            val text = if (outcome.ok) "✓ $label" else "✗ $label — ${outcome.error ?: "ناموفق"}"
-            addMessage(Message("step", text, if (outcome.ok) Message.Kind.STEP else Message.Kind.ERROR))
+            val label = StepLabels.describe(step)
+            VoiceSession.set(VoiceSession.Phase.ACTING, label)
+            if (!outcome.ok) VoiceSession.add(VoiceSession.Kind.ERROR, "$label — ${outcome.error ?: "failed"}")
         }
     }
 
+    /**
+     * v3.1: a typed message is one conversation turn, like a spoken one —
+     * chat answers come back as text; phone tasks run the agent loop.
+     */
     fun submit(utterance: String) {
-        if (utterance.isBlank() || _running.value) return
-        addMessage(Message("user", utterance))
+        val text = utterance.trim()
+        if (text.isBlank() || _running.value) return
+        VoiceSession.add(VoiceSession.Kind.USER, text)
         _running.value = true
+        lastFa = Regex("[\\u0600-\\u06FF]").containsMatchIn(text)
 
         job = viewModelScope.launch {
-            val snap = settings.snapshot()
-            val loop = AgentLoop(
-                planner = bridge,
-                device = device,
-                ui = ui,
-                maxIterations = snap.maxIterations,
-            )
-            val result = loop.run(utterance, history.toList(), snap.locale)
-            history += Turn("user", utterance)
-            if (result.speech.isNotBlank()) history += Turn("assistant", result.speech)
-            if (history.size > 20) history.subList(0, history.size - 20).clear()
-
-            when (result.reason) {
-                StopReason.MAX_ITERATIONS ->
-                    addMessage(Message("jarvis", "به سقف مراحل رسیدم و کار تمام نشد. می‌خواهید ادامه بدهم؟", Message.Kind.ERROR))
-                StopReason.FAILED ->
-                    addMessage(Message("jarvis", result.speech, Message.Kind.ERROR))
-                else -> Unit
+            try {
+                val snap = settings.snapshot()
+                VoiceSession.set(VoiceSession.Phase.THINKING)
+                val resp = try {
+                    bridge.converse(ConverseRequest(text, history.toList().takeLast(12), snap.locale, snap.userName))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    VoiceSession.add(VoiceSession.Kind.ERROR, e.message ?: "Server unreachable")
+                    return@launch
+                }
+                remember("user", text)
+                if (!resp.isTask) {
+                    VoiceSession.add(VoiceSession.Kind.JARVIS, resp.replyText)
+                    remember("assistant", resp.replyText)
+                    if (snap.speakReplies) speakQuietly(resp.replyText)
+                    return@launch
+                }
+                if (resp.replyText.isNotBlank()) VoiceSession.add(VoiceSession.Kind.JARVIS, resp.replyText)
+                VoiceSession.add(VoiceSession.Kind.STEP, resp.taskGoal)
+                VoiceSession.set(VoiceSession.Phase.ACTING)
+                val loop = AgentLoop(planner = bridge, device = device, ui = ui, maxIterations = snap.maxIterations)
+                val result = loop.run(resp.taskGoal, history.toList(), snap.locale)
+                val spoken = when (result.reason) {
+                    StopReason.MAX_ITERATIONS -> if (lastFa) "به سقف مراحل رسیدم و کار تمام نشد." else "I hit the step limit before finishing."
+                    StopReason.FAILED -> result.speech.ifBlank { if (lastFa) "نشد." else "That didn't work." }
+                    StopReason.CANCELLED -> if (lastFa) "متوقف شد." else "Stopped."
+                    else -> result.speech.ifBlank { if (lastFa) "انجام شد." else "Done." }
+                }
+                VoiceSession.add(if (result.reason == StopReason.FAILED) VoiceSession.Kind.ERROR else VoiceSession.Kind.JARVIS, spoken)
+                remember("assistant", spoken)
+                if (snap.speakReplies) speakQuietly(spoken)
+            } finally {
+                _running.value = false
+                if (VoiceSession.state.value.phase == VoiceSession.Phase.THINKING || VoiceSession.state.value.phase == VoiceSession.Phase.ACTING) {
+                    VoiceSession.set(VoiceSession.Phase.OFF)
+                }
             }
-            _running.value = false
         }
+    }
+
+    private fun remember(role: String, content: String) {
+        if (content.isBlank()) return
+        history += Turn(role, content)
+        if (history.size > 20) history.subList(0, history.size - 20).clear()
+    }
+
+    private suspend fun speakQuietly(text: String) {
+        runCatching { speaker.speak(text, settings.snapshot()) }
     }
 
     fun stop() {
@@ -161,8 +189,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         _pendingConfirm.value = null
         _pendingQuestion.value?.deferred?.complete(null)
         _pendingQuestion.value = null
-        voice.stop()
-        addMessage(Message("jarvis", "متوقف شد."))
+        speaker.stop()
+        VoiceSession.set(VoiceSession.Phase.OFF)
     }
 
     fun answerConfirm(approved: Boolean) {
@@ -174,17 +202,6 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         _pendingQuestion.value?.deferred?.complete(answer)
         _pendingQuestion.value = null
     }
-
-    // ------------------------------------------------------------------ voice
-
-    fun startListening() {
-        viewModelScope.launch {
-            val snap = settings.snapshot()
-            voice.listen(snap.locale) { text -> submit(text) }
-        }
-    }
-
-    fun stopListening() = voice.stop()
 
     // ----------------------------------------------------------------- health
 
@@ -199,31 +216,13 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- helpers
 
-    private fun addMessage(message: Message) {
-        _messages.value = _messages.value + message
-    }
-
     fun clearTranscript() {
-        _messages.value = emptyList()
+        VoiceSession.clearLines()
         history.clear()
-    }
-
-    private fun describeStep(step: Step): String = when (step.action) {
-        "open_app" -> "باز کردن ${step.str("app")}"
-        "read_screen" -> "خواندن صفحه"
-        "tap_text" -> "زدن «${step.str("text")}»"
-        "tap_xy" -> "زدن (${step.int("x")}, ${step.int("y")})"
-        "type_text" -> "تایپ متن"
-        "scroll" -> "اسکرول ${step.str("direction")}"
-        "call" -> "تماس با ${step.str("contact")}"
-        "send_sms" -> "پیامک به ${step.str("contact")}"
-        "open_url" -> "باز کردن لینک"
-        "wait" -> "صبر"
-        else -> step.action
     }
 
     override fun onCleared() {
         super.onCleared()
-        voice.release()
+        speaker.shutdown()
     }
 }

@@ -12,6 +12,12 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
+ * v3.1: FALLBACK only. The conversation records audio itself and lets the
+ * server (Gemini) transcribe it — see AudioCapture. This class is used when
+ * the user picks "Android recognizer" in Settings or the server STT fails.
+ * It forces Persian (fa-IR) and Google's recognizer component, because on
+ * Samsung the default recognizer ignored EXTRA_LANGUAGE and returned English.
+ *
  * One-shot speech recognition as a suspend function (v3.0).
  *
  * Wraps Android's SpeechRecognizer (Google's recognizer on Samsung phones,
@@ -42,7 +48,7 @@ class Listener(private val context: Context) {
     ): Result = withContext<Result>(Dispatchers.Main) {
         if (!available()) return@withContext Result.Error(-1, "موتور تشخیص گفتار در دسترس نیست.")
         suspendCancellableCoroutine { cont ->
-            val r = SpeechRecognizer.createSpeechRecognizer(context)
+            val r = createRecognizer(context)
             var finished = false
             fun finish(res: Result) {
                 if (finished) return
@@ -55,6 +61,11 @@ class Listener(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+                putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf(localeTag))
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, false)
+                }
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
@@ -103,6 +114,22 @@ class Listener(private val context: Context) {
                 }
             }
             r.startListening(intent)
+        }
+    }
+
+    companion object {
+        /** Google's recognizer (com.google.android.googlequicksearchbox), when installed. */
+        val GOOGLE_RECOGNIZER = android.content.ComponentName(
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.voicesearch.serviceapi.GoogleRecognitionService",
+        )
+
+        fun createRecognizer(context: Context): SpeechRecognizer {
+            val hasGoogle = runCatching {
+                context.packageManager.getServiceInfo(GOOGLE_RECOGNIZER, 0); true
+            }.getOrDefault(false)
+            return if (hasGoogle) SpeechRecognizer.createSpeechRecognizer(context, GOOGLE_RECOGNIZER)
+            else SpeechRecognizer.createSpeechRecognizer(context)
         }
     }
 }

@@ -1,21 +1,31 @@
 package ai.jarvis.app.ui
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,248 +33,250 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.jarvis.app.access.AccessibilityBridge
-import ai.jarvis.app.net.HealthResult
-import ai.jarvis.app.voice.VoiceController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.jarvis.app.R
+import ai.jarvis.app.conversation.StepLabels
+import ai.jarvis.app.conversation.VoiceSession
+import ai.jarvis.app.voice.AudioCapture
 import ai.jarvis.core.Step
-import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The main screen: a conversation, a big mic button, and honest status.
- *
- * The design goal is "Jarvis, not a settings app": one screen, one button,
- * and a transcript that shows every step the assistant took so the user can
- * see what happened on their phone.
+ * v3.1 main screen — a clean, Gemini-Live-like conversation:
+ * compact top bar, the transcript, an animated orb while Jarvis is busy,
+ * and an input bar with a mic that sits above the navigation bar / keyboard.
+ * Permissions live in Settings → Setup; only a small chip shows here when
+ * something critical is missing.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JarvisApp(
-    messages: List<AgentViewModel.Message>,
     running: Boolean,
     pendingConfirm: AgentViewModel.PendingConfirm?,
     pendingQuestion: AgentViewModel.PendingQuestion?,
-    health: HealthResult?,
-    voice: VoiceController,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
-    onListen: () -> Unit,
-    onStopListening: () -> Unit,
+    onMic: () -> Unit,
+    onEndVoice: () -> Unit,
     onConfirm: (Boolean) -> Unit,
     onAnswer: (String?) -> Unit,
-    onTestConnection: () -> Unit,
-    onClearHealth: () -> Unit,
     onClearTranscript: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var input by remember { mutableStateOf("") }
-    var showSettings by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-    val listening by voice.listening.collectAsStateSafe()
-    val partial by voice.partial.collectAsStateSafe()
-    val voiceError by voice.error.collectAsStateSafe()
-    val accessibilityOn by AccessibilityBridge.connected.collectAsStateSafe()
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    val lines by VoiceSession.lines.collectAsStateWithLifecycle()
+    val state by VoiceSession.state.collectAsStateWithLifecycle()
+    val err by VoiceSession.error.collectAsStateWithLifecycle()
+    val setup by SetupStatus.state.collectAsStateWithLifecycle()
+    val level by AudioCapture.level.collectAsStateWithLifecycle()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-    }
-
-    if (showSettings) {
-        SettingsScreen(onBack = { showSettings = false })
+    if (page != null) {
+        SettingsScreen(startPage = page!!, onBack = { page = null }, onRequestPermissions = onRequestPermissions)
         return
     }
 
+    var input by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val active = state.phase.active || running
+
+    LaunchedEffect(lines.size) {
+        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
+    }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Jarvis", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (accessibilityOn) "دسترسی فعال است" else "دسترسی خاموش است",
-                            fontSize = 11.sp,
-                            color = if (accessibilityOn) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.error,
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(56.dp)
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Jarvis", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (active) VoiceSession.describe(state) else stringResource(R.string.status_ready),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (setup.criticalMissing > 0) {
+                    AssistChip(
+                        onClick = { page = "setup" },
+                        label = { Text(stringResource(R.string.setup_chip), fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(16.dp)) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            labelColor = MaterialTheme.colorScheme.tertiary,
+                            leadingIconContentColor = MaterialTheme.colorScheme.tertiary,
+                        ),
+                        modifier = Modifier.height(30.dp),
+                    )
+                }
+                IconButton(onClick = { page = "home" }) {
+                    Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings))
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more))
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clear_conversation)) },
+                            onClick = { menu = false; onClearTranscript() },
                         )
                     }
-                },
-                actions = {
-                    IconButton(onClick = onClearTranscript) {
-                        Text("پاک", fontSize = 12.sp)
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "تنظیمات")
-                    }
-                },
-            )
+                }
+            }
         },
         bottomBar = {
             Composer(
                 input = input,
                 onInputChange = { input = it },
-                running = running,
-                listening = listening,
-                partial = partial,
-                onSend = {
-                    if (input.isNotBlank()) {
-                        onSubmit(input)
-                        input = ""
-                    }
-                },
-                onMic = { if (listening) onStopListening() else onListen() },
-                onStop = onStop,
+                active = active,
+                onSend = { if (input.isNotBlank()) { onSubmit(input); input = "" } },
+                onMic = onMic,
+                onStop = { if (running) onStop() else onEndVoice() },
             )
         },
     ) { padding ->
         Column(
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .imePadding(),
+                .padding(padding),
         ) {
-            if (!accessibilityOn) {
-                PermissionBanner(
-                    text = "برای دیدن و کنترل صفحه، Jarvis را در Accessibility روشن کنید.",
-                    action = "باز کردن تنظیمات",
-                    onClick = {
-                        context.startActivity(
-                            android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
-                )
+            err?.let { e ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(e, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { VoiceSession.error(null) }) { Icon(Icons.Default.Close, null, Modifier.size(18.dp)) }
+                    }
+                }
             }
 
-            voiceError?.let {
-                PermissionBanner(text = it, action = "اجازه‌ها", onClick = onRequestPermissions)
-            }
-
-            health?.let {
-                PermissionBanner(
-                    text = it.message,
-                    action = "بستن",
-                    onClick = onClearHealth,
-                    isError = !it.ok,
-                )
-            }
-
-            VoiceModeCard()
-
-            if (messages.isEmpty()) {
-                EmptyState(onSuggestion = onSubmit)
+            if (lines.isEmpty() && !active) {
+                EmptyState(level = level, onSuggestion = onSubmit, modifier = Modifier.weight(1f))
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(messages) { message -> MessageBubble(message) }
-                    item { Spacer(Modifier.height(8.dp)) }
+                    items(lines, key = { it.id }) { line -> Bubble(line) }
+                }
+                AnimatedVisibility(visible = active, enter = fadeIn(), exit = fadeOut()) {
+                    LivePanel(state = state, level = level)
                 }
             }
         }
     }
 
-    pendingConfirm?.let { pending ->
-        ConfirmDialog(step = pending.step, onAnswer = onConfirm)
-    }
-
-    pendingQuestion?.let { pending ->
-        QuestionDialog(pending = pending, onAnswer = onAnswer)
-    }
+    pendingConfirm?.let { ConfirmDialog(step = it.step, onAnswer = onConfirm) }
+    pendingQuestion?.let { QuestionDialog(pending = it, onAnswer = onAnswer) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EmptyState(onSuggestion: (String) -> Unit) {
-    val suggestions = listOf(
-        "اینستاگرام را باز کن و پیام‌های جدیدم را بخوان",
-        "برای علی پیام بفرست که دیر می‌رسم",
-        "یک اسنپ تا میدان ونک بگیر",
-        "صدای این آهنگ را دانلود کن",
-        "وای‌فای را خاموش کن",
-    )
+private fun EmptyState(level: Float, onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
+        modifier.fillMaxWidth().padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(96.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("J", fontSize = 44.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-        Spacer(Modifier.height(20.dp))
-        Text("چه کاری برایتان انجام بدهم؟", style = MaterialTheme.typography.titleMedium)
+        Orb(VoiceSession.Phase.OFF, level, size = 112.dp)
+        Spacer(Modifier.height(16.dp))
+        Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(
-            "به فارسی یا انگلیسی بگویید. Jarvis روی گوشی شما کار می‌کند و مغزش روی سرور خودتان است.",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
+            stringResource(R.string.empty_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 340.dp),
         )
-        Spacer(Modifier.height(24.dp))
-        suggestions.forEach { suggestion ->
-            Card(
-                onClick = { onSuggestion(suggestion) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            ) {
+        Spacer(Modifier.height(20.dp))
+        val suggestions = listOf(
+            stringResource(R.string.suggest_1),
+            stringResource(R.string.suggest_2),
+            stringResource(R.string.suggest_3),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+            items(suggestions) { s ->
+                SuggestionChip(onClick = { onSuggestion(s) }, label = { Text(s, fontSize = 13.sp, maxLines = 1) })
+            }
+        }
+    }
+}
+
+/** Orb + what Jarvis is doing right now (the current step while acting). */
+@Composable
+private fun LivePanel(state: VoiceSession.State, level: Float) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Orb(state.phase, level, size = 56.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(state.phase.label, style = MaterialTheme.typography.titleSmall)
+            if (state.detail.isNotBlank() && state.phase != VoiceSession.Phase.SPEAKING) {
                 Text(
-                    suggestion,
-                    modifier = Modifier.padding(14.dp),
-                    style = MaterialTheme.typography.bodyMedium,
+                    state.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -272,38 +284,34 @@ private fun EmptyState(onSuggestion: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageBubble(message: AgentViewModel.Message) {
-    val isUser = message.from == "user"
-    val isStep = message.from == "step"
-    val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val bg = when {
-        isUser -> MaterialTheme.colorScheme.primary
-        message.kind == AgentViewModel.Message.Kind.ERROR -> MaterialTheme.colorScheme.errorContainer
-        isStep -> MaterialTheme.colorScheme.surfaceVariant
-        else -> MaterialTheme.colorScheme.secondaryContainer
-    }
-    val fg = when {
-        isUser -> MaterialTheme.colorScheme.onPrimary
-        message.kind == AgentViewModel.Message.Kind.ERROR -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Surface(
-            color = bg,
-            shape = RoundedCornerShape(
-                topStart = 16.dp, topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp,
-            ),
-            modifier = Modifier.fillMaxWidth(if (isStep) 0.92f else 0.85f),
-        ) {
-            Text(
-                text = message.text,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                color = fg,
-                fontSize = if (isStep) 12.sp else 15.sp,
-            )
+private fun Bubble(line: VoiceSession.Line) {
+    val cs = MaterialTheme.colorScheme
+    when (line.kind) {
+        VoiceSession.Kind.STEP -> Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).background(cs.tertiary, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Text(line.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        else -> {
+            val user = line.kind == VoiceSession.Kind.USER
+            val error = line.kind == VoiceSession.Kind.ERROR
+            Box(Modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
+                Surface(
+                    color = when { user -> cs.primaryContainer; error -> cs.errorContainer; else -> cs.surfaceVariant },
+                    shape = RoundedCornerShape(
+                        topStart = 18.dp, topEnd = 18.dp,
+                        bottomStart = if (user) 18.dp else 6.dp, bottomEnd = if (user) 6.dp else 18.dp,
+                    ),
+                    modifier = Modifier.widthIn(max = 300.dp),
+                ) {
+                    Text(
+                        line.text,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                        color = when { user -> cs.onPrimaryContainer; error -> cs.onErrorContainer; else -> cs.onSurface },
+                    )
+                }
+            }
         }
     }
 }
@@ -312,53 +320,49 @@ private fun MessageBubble(message: AgentViewModel.Message) {
 private fun Composer(
     input: String,
     onInputChange: (String) -> Unit,
-    running: Boolean,
-    listening: Boolean,
-    partial: String,
+    active: Boolean,
     onSend: () -> Unit,
     onMic: () -> Unit,
     onStop: () -> Unit,
 ) {
-    Surface(tonalElevation = 3.dp) {
+    Surface(color = MaterialTheme.colorScheme.background) {
         Row(
-            modifier = Modifier
+            Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
-                value = if (listening && partial.isNotBlank()) partial else input,
+            TextField(
+                value = input,
                 onValueChange = onInputChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(if (listening) "می‌شنوم…" else "بگویید یا بنویسید…") },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                placeholder = { Text(stringResource(R.string.input_hint), style = MaterialTheme.typography.bodyLarge) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                 maxLines = 4,
+                shape = RoundedCornerShape(24.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
-                shape = RoundedCornerShape(24.dp),
             )
             Spacer(Modifier.width(8.dp))
-            if (running) {
-                FloatingActionButton(
+            when {
+                input.isNotBlank() -> FilledIconButton(onClick = onSend, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send))
+                }
+                active -> FilledIconButton(
                     onClick = onStop,
-                    containerColor = MaterialTheme.colorScheme.error,
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = "توقف")
-                }
-            } else {
-                FloatingActionButton(
-                    onClick = onMic,
-                    containerColor = if (listening) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.primary,
-                ) {
-                    if (listening) CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White,
-                    ) else Icon(Icons.Default.Mic, contentDescription = "میکروفون")
-                }
-                Spacer(Modifier.width(6.dp))
-                IconButton(onClick = onSend, enabled = input.isNotBlank()) {
-                    Icon(Icons.Default.Send, contentDescription = "ارسال")
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.stop)) }
+                else -> FilledIconButton(onClick = onMic, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Mic, contentDescription = stringResource(R.string.talk))
                 }
             }
         }
@@ -366,48 +370,13 @@ private fun Composer(
 }
 
 @Composable
-private fun PermissionBanner(
-    text: String,
-    action: String,
-    onClick: () -> Unit,
-    isError: Boolean = false,
-) {
-    Surface(
-        color = if (isError) MaterialTheme.colorScheme.errorContainer
-        else MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text, modifier = Modifier.weight(1f), fontSize = 12.sp)
-            TextButton(onClick = onClick) { Text(action, fontSize = 12.sp) }
-        }
-    }
-}
-
-@Composable
 private fun ConfirmDialog(step: Step, onAnswer: (Boolean) -> Unit) {
-    val description = when (step.action) {
-        "call" -> "تماس با ${step.str("contact")}"
-        "send_sms" -> "ارسال پیامک به ${step.str("contact")}"
-        "send_whatsapp" -> "پیام واتساپ به ${step.str("contact")}"
-        "delete_file" -> "حذف فایل ${step.str("path")}"
-        "install_apk" -> "نصب برنامه"
-        "instagram_post" -> "انتشار در اینستاگرام"
-        "x_post" -> "انتشار در X"
-        else -> step.action
-    }
     AlertDialog(
         onDismissRequest = { onAnswer(false) },
-        title = { Text("تأیید لازم است") },
-        text = { Text("آیا «$description» انجام شود؟") },
-        confirmButton = { Button(onClick = { onAnswer(true) }) { Text("بله") } },
-        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("نه") } },
+        title = { Text(stringResource(R.string.confirm_title)) },
+        text = { Text(stringResource(R.string.confirm_text, StepLabels.describe(step))) },
+        confirmButton = { Button(onClick = { onAnswer(true) }) { Text(stringResource(R.string.yes)) } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text(stringResource(R.string.no)) } },
     )
 }
 
@@ -416,15 +385,13 @@ private fun QuestionDialog(pending: AgentViewModel.PendingQuestion, onAnswer: (S
     var value by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { onAnswer(null) },
-        title = { Text("یک سؤال") },
+        title = { Text(stringResource(R.string.question_title)) },
         text = {
             Column {
                 Text(pending.question)
                 Spacer(Modifier.height(12.dp))
                 if (pending.options.isNotEmpty()) {
-                    pending.options.forEach { option ->
-                        TextButton(onClick = { onAnswer(option) }) { Text(option) }
-                    }
+                    pending.options.forEach { option -> TextButton(onClick = { onAnswer(option) }) { Text(option) } }
                 } else {
                     OutlinedTextField(
                         value = value,
@@ -437,55 +404,8 @@ private fun QuestionDialog(pending: AgentViewModel.PendingQuestion, onAnswer: (S
             }
         },
         confirmButton = {
-            if (pending.options.isEmpty()) {
-                Button(onClick = { onAnswer(value) }) { Text("تأیید") }
-            }
+            if (pending.options.isEmpty()) Button(onClick = { onAnswer(value) }) { Text(stringResource(R.string.ok)) }
         },
-        dismissButton = { TextButton(onClick = { onAnswer(null) }) { Text("لغو") } },
+        dismissButton = { TextButton(onClick = { onAnswer(null) }) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-/** Collects a StateFlow with lifecycle awareness. */
-@Composable
-private fun <T> StateFlow<T>.collectAsStateSafe() =
-    collectAsStateWithLifecycle()
-
-
-/** v3.0: hands-free status — what the voice mode is doing, and a talk button. */
-@Composable
-private fun VoiceModeCard() {
-    val context = LocalContext.current
-    val state by ai.jarvis.app.conversation.VoiceSession.state.collectAsStateWithLifecycle()
-    val lines by ai.jarvis.app.conversation.VoiceSession.lines.collectAsStateWithLifecycle()
-    val err by ai.jarvis.app.conversation.VoiceSession.error.collectAsStateWithLifecycle()
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("حالت صوتی (Hey Jarvis)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        ai.jarvis.app.conversation.VoiceSession.describe(state),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
-                    )
-                }
-                TextButton(onClick = { ai.jarvis.app.conversation.VoiceAssistantService.converseNow(context) }) {
-                    Text("صحبت کن")
-                }
-            }
-            err?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error) }
-            lines.takeLast(4).forEach { l ->
-                Text(
-                    (if (l.fromUser) "تو: " else "جارویس: ") + l.text,
-                    fontSize = 11.sp,
-                    maxLines = 2,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
 }

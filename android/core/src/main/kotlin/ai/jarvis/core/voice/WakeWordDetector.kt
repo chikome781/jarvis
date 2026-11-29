@@ -165,6 +165,18 @@ class WakeWordDetector(
         }
     }
 
+    /**
+     * v3.1: L2-normalised mean of the newest [n] embeddings — a compact
+     * "what the last second sounded like" vector, used by the personal
+     * verifier built during "Hey Jarvis" enrollment.
+     */
+    fun embeddingSummary(n: Int = EMB_WINDOW): FloatArray {
+        val k = n.coerceIn(1, EMB_WINDOW)
+        val out = FloatArray(EMB_DIM)
+        for (r in EMB_WINDOW - k until EMB_WINDOW) for (d in 0 until EMB_DIM) out[d] += embBuf[r][d]
+        return WakeProfile.normalize(out)
+    }
+
     override fun close() {
         runCatching { mel.close() }
         runCatching { emb.close() }
