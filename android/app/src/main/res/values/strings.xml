@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="accessibility_label">Jarvis — دسترسی صفحه</string>
+    <string name="accessibility_description">Jarvis از این دسترسی برای دیدن صفحه و انجام دادن کارهایی که می‌خواهید استفاده می‌کند: زدن دکمه‌ها، نوشتن متن، اسکرول کردن. بدون این دسترسی، Jarvis فقط می‌تواند برنامه باز کند و کارهای ساده انجام دهد. هیچ داده‌ای بدون درخواست شما جایی فرستاده نمی‌شود.</string>
+    <string name="tile_label">Jarvis</string>
+</resources>

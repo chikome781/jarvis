@@ -1,0 +1,20 @@
+{
+  "name": "jarvis-bridge",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Jarvis relay server: the brain. Holds the model key, turns free-form Persian/English utterances into validated device action plans.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "lint": "eslint .",
+    "dev": "node local.js",
+    "check": "npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.13.0",
+    "eslint": "^9.13.0"
+  }
+}

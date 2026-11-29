@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The accessibility service configuration.
+
+  Flags explained:
+    flagReportViewIds            — gives us the resource id of each element,
+                                   which makes targets far more reliable
+    flagRetrieveInteractiveWindows — lets us see dialogs and popups
+    flagIncludeNotImportantViews — without it, most list items are invisible
+    canPerformGestures           — required for tap_xy / swipe
+    canTakeScreenshot            — lets the model see the screen (Android 11+)
+
+  We deliberately do NOT set android:canRequestFilterKeyEvents or any
+  key-capture capability: the assistant never records what you type.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked|typeViewFocused"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/accessibility_description"
+    android:notificationTimeout="50"
+    android:settingsActivity="ai.jarvis.app.ui.MainActivity" />

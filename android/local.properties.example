@@ -1,0 +1,15 @@
+# ---------------------------------------------------------------------------
+# Android SDK location.
+#
+# Android Studio writes this file for you when you open the project.
+# If you build from the command line, copy this file to `local.properties`
+# and set the path for YOUR machine. Never commit local.properties.
+#
+#   macOS:   sdk.dir=/Users/<you>/Library/Android/sdk
+#   Linux:   sdk.dir=/home/<you>/Android/Sdk
+#   Windows: sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
+#
+# The build FAILS LOUDLY if this is missing or points at an incomplete SDK.
+# It never silently downgrades compileSdk (that was the v3 build bug).
+# ---------------------------------------------------------------------------
+# sdk.dir=/path/to/Android/Sdk
