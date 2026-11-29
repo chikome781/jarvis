@@ -191,6 +191,42 @@ class AccessibilityBridge : AccessibilityService() {
         .firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         ?.let { runCatching { it.root }.getOrNull() }
 
+    /** Screen bounds of the visible keyboard window (useful for Samsung Keyboard Enter fallback). */
+    fun imeBounds(): Rect? {
+        val w = runCatching { windows }.getOrNull().orEmpty()
+            .firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?: return null
+        val r = Rect()
+        w.getBoundsInScreen(r)
+        if (r.width() > 0 && r.height() > 0) return r
+        val root = runCatching { w.root }.getOrNull() ?: return null
+        root.getBoundsInScreen(r)
+        return r.takeIf { it.width() > 0 && it.height() > 0 }
+    }
+
+    /** Finds a visible editable node matching a requested target label/hint/resId. */
+    fun findEditableByTarget(target: String): AccessibilityNodeInfo? {
+        for (root in windowRoots()) {
+            for ((node, ui) in flatten(root)) {
+                if (!ui.editable) continue
+                if (ai.jarvis.core.FieldKind.matchesTarget(target, ui.hint, ui.text, ui.resId, ui.desc)) {
+                    return node
+                }
+            }
+        }
+        return null
+    }
+
+    fun hasClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var guard = 0
+        while (current != null && guard++ < 6) {
+            if (current.isClickable) return true
+            current = current.parent
+        }
+        return false
+    }
+
     /** Every node of [root] with its plain-data copy (no children), depth-first. */
     fun flatten(root: AccessibilityNodeInfo?, out: MutableList<Pair<AccessibilityNodeInfo, ai.jarvis.core.UiNode>> = mutableListOf(), depth: Int = 0): MutableList<Pair<AccessibilityNodeInfo, ai.jarvis.core.UiNode>> {
         if (root == null || depth > 40 || out.size > 600) return out
@@ -282,9 +318,11 @@ class AccessibilityBridge : AccessibilityService() {
     fun longClickNode(node: AccessibilityNodeInfo): Boolean {
         var current: AccessibilityNodeInfo? = node
         var guard = 0
+        val longClickId = AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK.id
         while (current != null && guard++ < 6) {
-            if (current.isClickable) {
-                return current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            val hasLongAction = runCatching { current.actionList.any { it.id == longClickId } }.getOrDefault(false)
+            if (current.isLongClickable || hasLongAction || current.isClickable) {
+                if (current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
             }
             current = current.parent
         }
@@ -402,7 +440,22 @@ class AccessibilityBridge : AccessibilityService() {
      * scroll had no visible effect.
      */
     fun screenSignature(): Long {
-        val roots = windowRoots(includeIme = false)
+        val roots = runCatching { windows }.getOrNull().orEmpty()
+            .filter {
+                it.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+                    it.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+            }
+            .sortedByDescending { it.layer }
+            .mapNotNull { w ->
+                val r = runCatching { w.root }.getOrNull() ?: return@mapNotNull null
+                val pkg = r.packageName?.toString()
+                if (pkg == packageName) return@mapNotNull null
+                val wb = Rect()
+                w.getBoundsInScreen(wb)
+                if (pkg == "com.android.systemui" && wb.top == 0 && wb.bottom in 1..150) return@mapNotNull null
+                r
+            }
+            .ifEmpty { listOfNotNull(rootInActiveWindow) }
         if (roots.isEmpty()) return 0L
         var hash = 1125899906842597L
         val count = intArrayOf(0)
@@ -414,7 +467,7 @@ class AccessibilityBridge : AccessibilityService() {
                 node.getBoundsInScreen(r)
                 if (r.width() > 0 && r.height() > 0) {
                     count[0]++
-                    mix(r.left); mix(r.top); mix(r.right); mix(r.bottom)
+                    mix(r.left / 16); mix(r.top / 16); mix(r.right / 16); mix(r.bottom / 16)
                     mix((node.text?.toString() ?: node.contentDescription?.toString() ?: "").hashCode())
                 }
             }
@@ -462,6 +515,8 @@ class AccessibilityBridge : AccessibilityService() {
     fun globalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun globalHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
     fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    fun globalNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    fun globalQuickSettings(): Boolean = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
 
     companion object {
         @Volatile

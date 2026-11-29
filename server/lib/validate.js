@@ -16,6 +16,7 @@ import { ACTIONS, ALWAYS_CONFIRM } from './actions.js';
  */
 
 const MAX_STEPS = 12;
+const CLAIMS_SUCCESS_RE = /(انجام شد|ارسال شد|فرستادم|فرستاده شد|فرستاده‌شد|تایپ کردم|نوشتم|زدم|ثبت شد|\bdone\b|\bsent\b|completed|successfully)/i;
 
 function coerce(value, spec) {
   if (value === null || value === undefined) return undefined;
@@ -52,7 +53,7 @@ function coerce(value, spec) {
  * @param {any} raw  the parsed model output
  * @returns {{ plan: {speech: string, steps: object[], needs_user: boolean, done: boolean}, dropped: string[] }}
  */
-export function validatePlan(raw) {
+export function validatePlan(raw, observation = null) {
   const dropped = [];
   const out = {
     speech: typeof raw?.speech === 'string' ? raw.speech.slice(0, 1200) : '',
@@ -72,6 +73,16 @@ export function validatePlan(raw) {
   }
 
   enforceVerification(out, dropped);
+
+  const finishStep = out.steps.find((s) => s.action === 'finish');
+  const claimedText = `${out.speech} ${finishStep?.params?.summary || ''}`;
+  if (observation?.alert && (out.done || finishStep) && CLAIMS_SUCCESS_RE.test(claimedText)) {
+    dropped.push('rejected success claim while ALERT is visible on screen');
+    out.steps = [{ action: 'read_screen', params: {}, confirm_before: false }];
+    out.done = false;
+    out.speech = '';
+    out.verify_pending = true;
+  }
 
   if (out.steps.length === 0 && !out.done && !out.needs_user) {
     // A plan with nothing runnable is a failure, not a success.
@@ -150,7 +161,7 @@ export function validateStep(step, dropped = []) {
 }
 
 /** Validates a single-step continuation response. */
-export function validateStepResponse(raw) {
+export function validateStepResponse(raw, observation = null) {
   const dropped = [];
   const out = {
     speech: typeof raw?.speech === 'string' ? raw.speech.slice(0, 1200) : '',
@@ -168,10 +179,20 @@ export function validateStepResponse(raw) {
     const tmp = { steps: [out.step], done: true, speech: out.speech };
     enforceVerification(tmp, dropped);
     out.steps = tmp.steps;
+    out.step = null;
     out.done = false;
     out.speech = '';
     out.verify_pending = true;
   }
-  if (!out.step && !out.done && !out.needs_user) out.done = true;
+  const claimedText = `${out.speech} ${out.step?.action === 'finish' ? (out.step.params?.summary || '') : ''}`;
+  if (observation?.alert && (out.done || out.step?.action === 'finish') && CLAIMS_SUCCESS_RE.test(claimedText)) {
+    dropped.push('rejected success claim while ALERT is visible on screen');
+    out.steps = [{ action: 'read_screen', params: {}, confirm_before: false }];
+    out.step = null;
+    out.done = false;
+    out.speech = '';
+    out.verify_pending = true;
+  }
+  if (!out.step && !(out.steps && out.steps.length) && !out.done && !out.needs_user) out.done = true;
   return { plan: out, dropped };
 }

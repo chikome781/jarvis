@@ -92,6 +92,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     private val device = object : Device {
         override suspend fun execute(step: Step): StepOutcome = executor.execute(step)
         override suspend fun deviceState() = executor.deviceState()
+        override suspend fun initialSnapshot(): StepOutcome = executor.initialSnapshot()
+        override suspend fun observeWithVision(): StepOutcome = executor.observeWithVision()
         override fun needsConfirmation(step: Step): Boolean = executor.needsConfirmation(step)
         override suspend fun confirm(step: Step): Boolean {
             val deferred = CompletableDeferred<Boolean>()

@@ -293,6 +293,7 @@ class DeviceActions(private val context: Context) {
 
     fun openSettingsPage(page: String): StepOutcome {
         val action = when (page) {
+            "settings" -> Settings.ACTION_SETTINGS
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
@@ -304,9 +305,15 @@ class DeviceActions(private val context: Context) {
             "data_usage" -> Settings.ACTION_DATA_USAGE_SETTINGS
             "notification" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
             "default_apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+            "language" -> Settings.ACTION_LOCALE_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "security" -> Settings.ACTION_SECURITY_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (page == "settings") {
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
         if (page == "app_info") intent.data = Uri.parse("package:${context.packageName}")
         return try {
             context.startActivity(intent)

@@ -62,6 +62,8 @@ export const ACTIONS = {
   back: { group: 'apps', desc: 'Press the system Back button.', params: {}, risk: 'low' },
   home: { group: 'apps', desc: 'Go to the home screen.', params: {}, risk: 'low' },
   recents: { group: 'apps', desc: 'Open the recent-apps switcher.', params: {}, risk: 'low' },
+  open_notifications: { group: 'apps', desc: 'Pull down the Android notification shade.', params: {}, risk: 'low' },
+  open_quick_settings: { group: 'apps', desc: 'Open the Android Quick Settings tiles panel.', params: {}, risk: 'low' },
 
   // ---------------------------------------------------------------- screen (eyes & hands)
   read_screen: {
@@ -73,9 +75,9 @@ export const ACTIONS = {
   },
   screenshot: {
     group: 'screen',
-    desc: 'Capture the screen as an image so you can see pictures, posters, video frames and text drawn inside a canvas or WebView that read_screen cannot expose. Requires the user to have granted screen capture once.',
+    desc: 'Capture the screen as an image so you can see pictures, posters, video frames and text drawn inside a canvas or WebView that read_screen cannot expose.',
     params: { full: B('Capture the whole scrollable page where the app supports it.') },
-    risk: 'medium',
+    risk: 'low',
     observe: true,
   },
   tap_text: {
@@ -99,6 +101,16 @@ export const ACTIONS = {
     params: { text: S('Visible label of the target.') },
     risk: 'low',
   },
+  long_press_xy: {
+    group: 'screen',
+    desc: 'Long-press raw screen coordinates (e.g. a home-screen widget, unlabelled icon, voice-note button, or photo).',
+    params: {
+      x: N('X in pixels.'),
+      y: N('Y in pixels.'),
+      duration_ms: N('Hold duration in ms, 400-3000. Default 750.', false, { min: 400, max: 3000 }),
+    },
+    risk: 'low',
+  },
   scroll: {
     group: 'screen',
     desc: 'Scroll the current screen. Prefers a semantic scroll action over a blind swipe.',
@@ -119,10 +131,11 @@ export const ACTIONS = {
   },
   type_text: {
     group: 'screen',
-    desc: 'Replace the text of the focused text field (one fast set + check that the text landed). Tap the field first if it is not focused; on a search screen whose box is only a button it is opened automatically. Persian digits are converted to ASCII in phone/number/recipient fields. With submit=true it presses Enter and REPORTS FAILURE if nothing happened.',
+    desc: 'Replace the text of the focused (or target) text field (one fast set + check that the text landed). Always pass target when a screen has multiple fields (e.g. Recipient vs Message). Persian digits are converted to ASCII in phone/number/recipient fields. With submit=true it presses Enter and REPORTS FAILURE if nothing happened.',
     params: {
       text: S('The text to enter.'),
       submit: B('Press the IME action (search/send/go) after typing.'),
+      target: S('Optional label/hint of which field to type into when several fields exist (e.g. "Recipient", "گیرنده", "Message", "Search").', false),
     },
     risk: 'low',
   },
@@ -134,8 +147,10 @@ export const ACTIONS = {
   },
   clear_text: {
     group: 'screen',
-    desc: 'Empty the focused (or first) text field, INCLUDING recipient chips (e.g. a contact name in the To: box), and verify it is empty. Fails naming what is still there.',
-    params: {},
+    desc: 'Empty the focused (or target) text field, INCLUDING recipient chips (e.g. a contact name in the To: box), and verify it is empty. Fails naming what is still there.',
+    params: {
+      target: S('Optional label/hint of which field to clear when several fields exist.', false),
+    },
     risk: 'low',
   },
   press_key: {
@@ -234,8 +249,9 @@ export const ACTIONS = {
     desc: 'Open a system settings page so the user can finish a change that apps are not allowed to make silently.',
     params: {
       page: E('Which page.', [
-        'wifi', 'bluetooth', 'accessibility', 'battery', 'app_info', 'display',
-        'sound', 'location', 'data_usage', 'notification', 'default_apps',
+        'settings', 'wifi', 'bluetooth', 'accessibility', 'battery', 'app_info',
+        'display', 'sound', 'location', 'data_usage', 'notification', 'default_apps',
+        'language', 'apps', 'security',
       ]),
     },
     risk: 'low',

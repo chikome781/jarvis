@@ -39,17 +39,38 @@ class ScreenController(
         }
     }
 
+    fun captureJpegBase64(maxWidth: Int = 1080, quality: Int = 45): String? {
+        val bitmap = runCatching { screenshotProvider() }.getOrNull() ?: return null
+        return encodeScreenshot(bitmap, maxWidth = maxWidth, quality = quality)
+    }
+
+    fun observeWithVision(includeImage: Boolean = true): StepOutcome {
+        val tree = read()
+        if (!includeImage) return tree
+        val b64 = captureJpegBase64(maxWidth = 1080, quality = 45) ?: return tree
+        return if (tree.ok) {
+            tree.copy(data = "data:image/jpeg;base64,$b64\n\n${tree.data.orEmpty()}")
+        } else {
+            StepOutcome(Step("read_screen"), true, data = "data:image/jpeg;base64,$b64")
+        }
+    }
+
     fun screenshot(full: Boolean): StepOutcome {
         val bitmap = screenshotProvider()
             ?: return StepOutcome(
                 Step("screenshot"), false,
                 "دسترسی ضبط صفحه داده نشده است. یک‌بار از تنظیمات آن را فعال کنید.",
             )
-        val scaled = scaleDown(bitmap, 1080)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        val b64 = encodeScreenshot(bitmap, maxWidth = 1080, quality = 70)
         return StepOutcome(Step("screenshot"), true, data = "data:image/jpeg;base64,$b64")
+    }
+
+    private fun encodeScreenshot(bitmap: Bitmap, maxWidth: Int = 1080, quality: Int = 45): String {
+        val scaled = scaleDown(bitmap, maxWidth)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (scaled !== bitmap) scaled.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun scaleDown(src: Bitmap, maxWidth: Int): Bitmap {
@@ -62,8 +83,15 @@ class ScreenController(
         val b = bridge ?: return notConnected()
         val node = b.findByText(text, index)
             ?: return StepOutcome(Step("tap_text"), false, "عنصری با متن «$text» روی صفحه پیدا نشد")
-        val ok = b.clickNode(node)
-        delay(250)
+        val pkg = node.packageName?.toString() ?: AccessibilityBridge.foregroundPackage().orEmpty()
+        val isLauncher = pkg.contains("launcher", ignoreCase = true)
+        val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+        val canGesture = rect.width() > 0 && rect.height() > 0
+        val clicked = if (!isLauncher && b.hasClickableAncestor(node)) b.clickNode(node) else false
+        val ok = if (clicked) true else if (canGesture) gesture(60L) { p ->
+            p.moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
+        } else b.clickNode(node)
+        delay(350)
         return if (ok) StepOutcome(Step("tap_text"), true, data = "tapped \"$text\"")
         else StepOutcome(Step("tap_text"), false, "عنصر «$text» قابل کلیک نبود")
     }
@@ -72,10 +100,26 @@ class ScreenController(
         val b = bridge ?: return notConnected()
         val node = b.findByText(text)
             ?: return StepOutcome(Step("long_press_text"), false, "عنصری با متن «$text» پیدا نشد")
-        val ok = b.longClickNode(node)
-        delay(250)
+        val pkg = node.packageName?.toString() ?: AccessibilityBridge.foregroundPackage().orEmpty()
+        val isLauncher = pkg.contains("launcher", ignoreCase = true)
+        val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+        val canGesture = rect.width() > 0 && rect.height() > 0
+        val doneByNode = if (!isLauncher) b.longClickNode(node) else false
+        val ok = if (doneByNode) true else if (canGesture) gesture(750L) { p ->
+            p.moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
+        } else b.longClickNode(node)
+        delay(350)
         return if (ok) StepOutcome(Step("long_press_text"), true, data = "long-pressed \"$text\"")
         else StepOutcome(Step("long_press_text"), false, "عنصر «$text» قابل نگه‌داشتن نبود")
+    }
+
+    suspend fun longPressXy(x: Int, y: Int, durationMs: Int = 750): StepOutcome {
+        val ok = gesture(durationMs = durationMs.toLong().coerceIn(400L, 3000L)) { path ->
+            path.moveTo(x.toFloat(), y.toFloat())
+        }
+        delay(350)
+        return if (ok) StepOutcome(Step("long_press_xy"), true, data = "long-pressed ($x,$y)")
+        else StepOutcome(Step("long_press_xy"), false, "نگه‌داشتن انجام نشد")
     }
 
     suspend fun tap(x: Int, y: Int): StepOutcome {
@@ -140,7 +184,7 @@ class ScreenController(
      * for slow animations.
      */
     private suspend fun screenChanged(b: AccessibilityBridge, before: Long): Boolean {
-        delay(350)
+        delay(450)
         if (b.screenSignature() != before) {
             delay(250)
             return b.screenSignature() != before
@@ -161,18 +205,26 @@ class ScreenController(
      * turned into ASCII for phone/number/recipient fields (Samsung Messages
      * refused «۰۹۳۷…» with "Their phone number isn't valid").
      */
-    suspend fun type(text: String, submit: Boolean): StepOutcome {
+    suspend fun type(text: String, submit: Boolean, target: String? = null): StepOutcome {
         val ref = Step("type_text")
         val b = bridge ?: return notConnected()
-        var target = editableTarget(b)
-        if (target == null) {
-            val opener = b.findByText("Search") ?: b.findByText("جستجو")
+        var fieldNode = if (!target.isNullOrBlank()) b.findEditableByTarget(target) else null
+        if (fieldNode == null && !target.isNullOrBlank()) {
+            val opener = b.findByText(target)
             if (opener != null && b.clickNode(opener)) {
-                repeat(10) { if (target == null) { delay(150); target = editableTarget(b) } }
+                delay(200)
+                fieldNode = b.findEditableByTarget(target) ?: editableTarget(b)
             }
         }
-        val field = target ?: return StepOutcome(ref, false, "فیلد متنی روی صفحه پیدا نشد")
-        if (!field.isFocused) { b.focus(field); delay(80) }
+        if (fieldNode == null) fieldNode = editableTarget(b)
+        if (fieldNode == null) {
+            val opener = b.findByText("Search") ?: b.findByText("جستجو")
+            if (opener != null && b.clickNode(opener)) {
+                repeat(10) { if (fieldNode == null) { delay(150); fieldNode = editableTarget(b) } }
+            }
+        }
+        val field = fieldNode ?: return StepOutcome(ref, false, "فیلد متنی روی صفحه پیدا نشد")
+        if (!field.isFocused) { b.focus(field); delay(180) }
 
         val numeric = ai.jarvis.core.FieldKind.isNumeric(
             field.inputType,
@@ -245,6 +297,14 @@ class ScreenController(
                 return StepOutcome(ref, true, data = "tapped the keyboard's ${k.desc ?: k.text} key")
             }
         }
+        b.imeBounds()?.let { ime ->
+            before = b.screenSignature()
+            val ex = ime.left + (ime.width() * 0.92f).toInt()
+            val ey = ime.top + (ime.height() * 0.88f).toInt()
+            if (tap(ex, ey).ok && screenChanged(b, before)) {
+                return StepOutcome(ref, true, data = "tapped keyboard Enter area ($ex,$ey)")
+            }
+        }
         val msg = "Enter had no effect (IME action, search/send button and keyboard key all left the screen unchanged)"
         return StepOutcome(ref, false, error = msg, data = msg)
     }
@@ -255,10 +315,12 @@ class ScreenController(
      * drawn as separate views are removed with their remove («x», «حذف») button.
      * If a chip is still there, ok=false names it so the model can tap it.
      */
-    suspend fun clearText(): StepOutcome {
+    suspend fun clearText(target: String? = null): StepOutcome {
         val ref = Step("clear_text")
         val b = bridge ?: return notConnected()
-        val field = editableTarget(b) ?: return StepOutcome(ref, false, "no text field to clear")
+        val field = target?.takeIf { it.isNotBlank() }?.let { b.findEditableByTarget(it) }
+            ?: editableTarget(b)
+            ?: return StepOutcome(ref, false, "no text field to clear")
         if (!field.isFocused) { b.focus(field); delay(60) }
         b.setText(field, "")
         delay(120)
@@ -321,22 +383,44 @@ class ScreenController(
         else StepOutcome(Step("press_key"), false, "کلید $key پشتیبانی نمی‌شود")
     }
 
-    fun back(): StepOutcome {
+    suspend fun back(): StepOutcome {
         val b = bridge ?: return notConnected()
-        return if (b.globalBack()) StepOutcome(Step("back"), true, data = "back")
+        val ok = b.globalBack()
+        if (ok) delay(450)
+        return if (ok) StepOutcome(Step("back"), true, data = "back")
         else StepOutcome(Step("back"), false, "سرویس دسترسی فعال نیست")
     }
 
-    fun home(): StepOutcome {
+    suspend fun home(): StepOutcome {
         val b = bridge ?: return notConnected()
-        return if (b.globalHome()) StepOutcome(Step("home"), true, data = "home")
+        val ok = b.globalHome()
+        if (ok) delay(450)
+        return if (ok) StepOutcome(Step("home"), true, data = "home")
         else StepOutcome(Step("home"), false, "سرویس دسترسی فعال نیست")
     }
 
-    fun recents(): StepOutcome {
+    suspend fun recents(): StepOutcome {
         val b = bridge ?: return notConnected()
-        return if (b.globalRecents()) StepOutcome(Step("recents"), true, data = "recents")
+        val ok = b.globalRecents()
+        if (ok) delay(450)
+        return if (ok) StepOutcome(Step("recents"), true, data = "recents")
         else StepOutcome(Step("recents"), false, "سرویس دسترسی فعال نیست")
+    }
+
+    suspend fun openNotifications(): StepOutcome {
+        val b = bridge ?: return notConnected()
+        val ok = b.globalNotifications()
+        if (ok) delay(450)
+        return if (ok) StepOutcome(Step("open_notifications"), true, data = "notifications opened")
+        else StepOutcome(Step("open_notifications"), false, "سرویس دسترسی فعال نیست")
+    }
+
+    suspend fun openQuickSettings(): StepOutcome {
+        val b = bridge ?: return notConnected()
+        val ok = b.globalQuickSettings()
+        if (ok) delay(450)
+        return if (ok) StepOutcome(Step("open_quick_settings"), true, data = "quick settings opened")
+        else StepOutcome(Step("open_quick_settings"), false, "سرویس دسترسی فعال نیست")
     }
 
     // ---------------------------------------------------------------- gesture

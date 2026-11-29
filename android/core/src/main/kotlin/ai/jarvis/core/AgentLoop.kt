@@ -52,6 +52,18 @@ interface Device {
      * not have to remember to.
      */
     suspend fun observe(): StepOutcome = execute(Step("read_screen"))
+
+    /**
+     * Optional snapshot captured before iteration 0 so the planner immediately sees
+     * the live screen (text tree + JPEG image). Default returns null to preserve unit tests.
+     */
+    suspend fun initialSnapshot(): StepOutcome? = null
+
+    /**
+     * Screen read used after state-changing steps or failures. Defaults to [observe]
+     * for unit-test fakes; real devices attach a 1:1 JPEG screenshot with the tree.
+     */
+    suspend fun observeWithVision(): StepOutcome = observe()
 }
 
 /** v3.3: which actions change the phone (and therefore need a fresh look before "done"). */
@@ -93,6 +105,8 @@ class AgentLoop(
     private val maxStepsPerPlan: Int = 8,
     /** v3.2: the same action+params failing this many times in a row stops the run. */
     private val maxSameFailures: Int = 3,
+    /** Optional suspend hook checked before planner/device calls for voice barge-in pause. */
+    private val pauseCheck: (suspend () -> Unit)? = null,
 ) {
 
     private val log = java.util.Collections.synchronizedList(mutableListOf<StepOutcome>())
@@ -147,6 +161,25 @@ class AgentLoop(
         var lastAlert: String? = null
         /** The model has seen a screen read taken after the last action. */
         var modelSawFreshScreen = true
+        var lastScreenFp: String? = null
+        var lastSuccessSig: String? = null
+        var sameNoChangeStreak = 0
+        val recentCycle = ArrayDeque<Pair<String, String>>()
+
+        val initSnap = runCatching { device.initialSnapshot() }.getOrNull()
+        if (initSnap != null && initSnap.ok) {
+            val (cleanData, initImg) = extractImage(initSnap.data)
+            screenImage = initImg
+            lastAlert = initSnap.alert
+            observation = Observation(
+                action = "read_screen",
+                ok = true,
+                data = cleanData,
+                alert = initSnap.alert,
+                fresh = true,
+            )
+            lastScreenFp = screenFingerprint(observation)
+        }
 
         fun finalSpeech(text: String): String {
             val alert = lastAlert
@@ -154,6 +187,7 @@ class AgentLoop(
         }
 
         while (iteration < maxIterations) {
+            pauseCheck?.invoke()
             iteration++
 
             val request = PlanRequest(
@@ -211,6 +245,8 @@ class AgentLoop(
             val iterationStart = outcomes.size
             var repeatedStop: RunResult? = null
             var lastFailed = false
+            var batchNonPassiveCount = 0
+            var lastNonPassiveStep: Step? = null
 
             for (step in batch) {
                 if (step.action == "finish") {
@@ -261,6 +297,12 @@ class AgentLoop(
                         pendingObservation = Observation(step.action, false, error = "user_declined")
                         break
                     }
+                }
+
+                pauseCheck?.invoke()
+                if (ActionKinds.changesState(step.action)) {
+                    batchNonPassiveCount++
+                    lastNonPassiveStep = step
                 }
 
                 val raw = try {
@@ -337,7 +379,7 @@ class AgentLoop(
             // screen read taken after the last action.
             var obs = pendingObservation
             if (actedSinceLook || lastFailed) {
-                val screen = try { device.observe() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                val screen = try { device.observeWithVision() } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     StepOutcome(Step("read_screen"), false, error = e.message)
                 }
                 obs = mergeScreen(obs, screen)
@@ -348,17 +390,54 @@ class AgentLoop(
             }
             // A screenshot travels as an image, not as 100 kB of base64 text.
             obs?.data?.let { d ->
-                val i = d.indexOf("data:image/")
-                if (i >= 0) {
-                    val comma = d.indexOf(",", i)
-                    if (comma > 0) {
-                        val end = d.indexOfFirst(comma + 1) { it.isWhitespace() }
-                        screenImage = d.substring(comma + 1, end)
-                        obs = obs!!.copy(data = d.substring(0, i) + "[screenshot of the current screen attached as image]" + d.substring(end))
-                    }
+                val (clean, img) = extractImage(d)
+                if (img != null) {
+                    screenImage = img
+                    obs = obs!!.copy(data = clean)
                 }
             }
             modelSawFreshScreen = obs?.fresh == true || (!batchActs && !lastFailed)
+
+            val newFp = screenFingerprint(obs)
+            val singleStep = if (batchNonPassiveCount == 1) lastNonPassiveStep else null
+            if (singleStep != null && !lastFailed && obs?.ok == true && newFp != null) {
+                val sig = TaskNote.signature(singleStep)
+                if (lastScreenFp != null && newFp == lastScreenFp) {
+                    sameNoChangeStreak = if (sig == lastSuccessSig) sameNoChangeStreak + 1 else 1
+                    lastSuccessSig = sig
+                    if (sameNoChangeStreak >= 3) {
+                        val what = TaskNote.spokenLabel(singleStep, persian)
+                        val msg = if (persian) {
+                            "«$what» $sameNoChangeStreak بار انجام شد ولی صفحه تغییری نکرد، برای همین متوقف شدم."
+                        } else {
+                            "I tried “$what” $sameNoChangeStreak times and the screen didn't change, so I stopped."
+                        }
+                        return RunResult(StopReason.FAILED, msg, outcomes.toList(), iteration)
+                    }
+                } else {
+                    sameNoChangeStreak = 0
+                    lastSuccessSig = null
+                }
+
+                if (recentCycle.size >= 6) recentCycle.removeFirst()
+                recentCycle.addLast(sig to newFp)
+                if (recentCycle.size == 6) {
+                    val c = recentCycle.toList()
+                    val oscillating =
+                        c[0].first != c[1].first &&
+                        c[0] == c[2] && c[2] == c[4] &&
+                        c[1] == c[3] && c[3] == c[5]
+                    if (oscillating) {
+                        val msg = if (persian) {
+                            "بین دو صفحه گیر کردم و مدام برمی‌گردم عقب، برای همین متوقف شدم."
+                        } else {
+                            "I got stuck looping between two screens, so I stopped."
+                        }
+                        return RunResult(StopReason.FAILED, msg, outcomes.toList(), iteration)
+                    }
+                }
+            }
+            if (newFp != null) lastScreenFp = newFp
 
             if (prematureClaim != null || (response.done && batchActs)) {
                 val claim = prematureClaim ?: response.speech
@@ -388,6 +467,30 @@ class AgentLoop(
     private fun String.indexOfFirst(from: Int, pred: (Char) -> Boolean): Int {
         for (i in from until length) if (pred(this[i])) return i
         return length
+    }
+
+    private fun extractImage(raw: String?): Pair<String?, String?> {
+        val d = raw ?: return null to null
+        val i = d.indexOf("data:image/")
+        if (i < 0) return d to null
+        val comma = d.indexOf(",", i)
+        if (comma <= 0) return d to null
+        val end = d.indexOfFirst(comma + 1) { it.isWhitespace() }
+        val img = d.substring(comma + 1, end).takeIf { it.length > 100 } ?: return d to null
+        val clean = (d.substring(0, i) + "[screenshot of the current screen attached as image]" + d.substring(end)).trim()
+        return clean to img
+    }
+
+    private fun screenFingerprint(obs: Observation?): String? {
+        if (obs == null || obs.fresh != true) return null
+        val raw = obs.data ?: return null
+        val idx = raw.indexOf("SCREEN NOW")
+        val body = if (idx >= 0) {
+            val nl = raw.indexOf('\n', idx)
+            if (nl >= 0) raw.substring(nl + 1) else ""
+        } else raw
+        val cleaned = body.replace("[screenshot of the current screen attached as image]", "").trim()
+        return cleaned.takeIf { it.isNotEmpty() }
     }
 
     /** The last step's result plus the screen as it is now. */

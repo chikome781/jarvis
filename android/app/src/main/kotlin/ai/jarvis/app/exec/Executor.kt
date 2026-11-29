@@ -43,11 +43,24 @@ class Executor(
 
     override suspend fun confirm(step: Step): Boolean = true // the UI layer asks; see AgentViewModel
 
+    override suspend fun initialSnapshot(): StepOutcome = observeWithVision()
+
+    override suspend fun observeWithVision(): StepOutcome {
+        val tree = withContext(Dispatchers.Main) { screen.read() }
+        val imgB64 = withContext(Dispatchers.IO) { screen.captureJpegBase64(quality = 45) }
+            ?: return tree
+        return if (tree.ok) {
+            tree.copy(data = "data:image/jpeg;base64,$imgB64\n\n${tree.data.orEmpty()}")
+        } else {
+            StepOutcome(Step("read_screen"), true, data = "data:image/jpeg;base64,$imgB64")
+        }
+    }
+
     override suspend fun execute(step: Step): StepOutcome = withContext(Dispatchers.Main) {
         Guard.refuseReason(step)?.let { return@withContext StepOutcome(step, false, it) }
 
         try {
-            when (step.action) {
+            val outcome = when (step.action) {
                 // ---------------------------------------------------- apps
                 "open_app" -> apps.open(step.requireStr("app"))
                 "open_url" -> openUrl(step.requireStr("url"))
@@ -56,6 +69,8 @@ class Executor(
                 "back" -> screen.back()
                 "home" -> screen.home()
                 "recents" -> screen.recents()
+                "open_notifications" -> screen.openNotifications()
+                "open_quick_settings" -> screen.openQuickSettings()
 
                 // -------------------------------------------------- screen
                 "read_screen" -> screen.read()
@@ -63,16 +78,19 @@ class Executor(
                 "tap_text" -> screen.tapText(step.requireStr("text"), step.int("index") ?: 0)
                 "tap_xy" -> screen.tap(step.int("x") ?: 0, step.int("y") ?: 0)
                 "long_press_text" -> screen.longPress(step.requireStr("text"))
+                "long_press_xy" -> screen.longPressXy(
+                    step.int("x") ?: 0, step.int("y") ?: 0, step.int("duration_ms") ?: 750,
+                )
                 "scroll" -> screen.scroll(step.str("direction") ?: "down", step.str("amount") ?: "screen")
                 "swipe" -> screen.swipe(
                     step.int("x1") ?: 0, step.int("y1") ?: 0,
                     step.int("x2") ?: 0, step.int("y2") ?: 0,
                     step.int("duration_ms") ?: 300,
                 )
-                "type_text" -> screen.type(step.requireStr("text"), step.bool("submit") == true)
+                "type_text" -> screen.type(step.requireStr("text"), step.bool("submit") == true, step.str("target"))
                 "press_key" -> screen.pressKey(step.requireStr("key"))
                 "submit" -> screen.submit()
-                "clear_text" -> screen.clearText()
+                "clear_text" -> screen.clearText(step.str("target"))
                 "wait" -> {
                     delay((step.int("ms") ?: 500).toLong())
                     StepOutcome(step, true, data = "waited")
@@ -139,6 +157,10 @@ class Executor(
 
                 else -> StepOutcome(step, false, "اکشن پشتیبانی نمی‌شود: ${step.action}")
             }
+            if (outcome.ok && step.action in ACTIVITY_LAUNCH_ACTIONS) {
+                delay(600)
+            }
+            outcome
         } catch (e: Exception) {
             StepOutcome(step, false, e.message ?: e::class.simpleName)
         }
@@ -174,6 +196,15 @@ class Executor(
         } catch (e: Exception) {
             StepOutcome(Step("intent"), false, "برنامه‌ای برای این کار پیدا نشد: ${e.message}")
         }
+    }
+
+    companion object {
+        private val ACTIVITY_LAUNCH_ACTIONS = setOf(
+            "open_app", "open_url", "open_profile", "open_settings_page", "open_contact",
+            "call", "send_sms", "send_whatsapp", "whatsapp_call", "send_email",
+            "set_alarm", "set_timer", "add_calendar_event", "share_text",
+            "instagram_post", "instagram_dm", "x_search", "x_post",
+        )
     }
 }
 

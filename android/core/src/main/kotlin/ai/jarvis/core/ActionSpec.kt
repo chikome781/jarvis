@@ -24,13 +24,16 @@ enum class ActionSpec(
     BACK("back"),
     HOME("home"),
     RECENTS("recents"),
+    OPEN_NOTIFICATIONS("open_notifications"),
+    OPEN_QUICK_SETTINGS("open_quick_settings"),
 
     // screen
     READ_SCREEN("read_screen"),
-    SCREENSHOT("screenshot", needsConfirmation = true),
+    SCREENSHOT("screenshot"),
     TAP_TEXT("tap_text"),
     TAP_XY("tap_xy"),
     LONG_PRESS_TEXT("long_press_text"),
+    LONG_PRESS_XY("long_press_xy"),
     SCROLL("scroll"),
     SWIPE("swipe"),
     TYPE_TEXT("type_text"),

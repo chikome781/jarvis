@@ -241,8 +241,17 @@ export async function handlePlan(req, res) {
   // failure, goes to the strong model (PLAN_*); routine follow-up steps (tap,
   // scroll, type) go to the fast model (STEP_*), which falls back to the strong one.
   const lastTurn = history.length ? String(history[history.length - 1].content || '') : '';
-  const needsThinking = iteration === 0 || /FAILED|no effect|error/i.test(lastTurn);
-  const useFastStep = !sel.apiKey && !needsThinking && process.env.STEP_PROVIDER;
+  const needsThinking =
+    iteration <= 1 ||
+    Boolean(image) ||
+    Boolean(observation?.alert) ||
+    observation?.ok === false ||
+    /FAILED|no effect|error|\[verify\]/i.test(lastTurn);
+  const useFastStep =
+    process.env.ENABLE_FAST_STEP === '1' &&
+    !sel.apiKey &&
+    !needsThinking &&
+    process.env.STEP_PROVIDER;
   const planOverride = !sel.apiKey && process.env.PLAN_PROVIDER ? process.env.PLAN_PROVIDER : null;
   const planModel = planOverride ? (process.env.PLAN_MODEL || null) : sel.model;
   try {
@@ -306,8 +315,8 @@ export async function handlePlan(req, res) {
 
   // 6. Validate.
   const { plan, dropped } = mode === 'step'
-    ? validateStepResponse(result.json)
-    : validatePlan(result.json);
+    ? validateStepResponse(result.json, observation)
+    : validatePlan(result.json, observation);
 
   if (dropped.length) log('warn', 'plan_sanitized', { requestId, dropped });
 
@@ -365,7 +374,7 @@ export async function handleHealth(req, res) {
     ok: true,
     ...(models ? { models } : {}),
     service: 'jarvis-bridge',
-    version: '3.1.0',
+    version: '3.4.0',
     endpoints: ['/api/plan', '/api/converse', '/api/stt', '/api/tts', '/api/health'],
     tts_models: ttsModels(),
     provider: !sel.apiKey && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : providerName,
@@ -376,7 +385,9 @@ export async function handleHealth(req, res) {
       chat: process.env.CONVERSE_PROVIDER || providerName,
       voice: 'gemini (kaggle)',
       task_first_step: process.env.PLAN_MODEL || providerName,
-      task_routine_steps: process.env.STEP_PROVIDER || process.env.PLAN_MODEL || providerName,
+      task_routine_steps: (process.env.ENABLE_FAST_STEP === '1' && process.env.STEP_PROVIDER)
+        ? process.env.STEP_PROVIDER
+        : (process.env.PLAN_MODEL || providerName),
     } : undefined,
     key_configured: Boolean(sel.apiKey) || isConfigured(providerName),
     key_source: sel.apiKey ? 'app' : (isConfigured(providerName) ? 'server' : 'none'),
@@ -497,6 +508,11 @@ export async function handleConverse(req, res) {
   const locale = typeof body.locale === 'string' ? body.locale.slice(0, 12) : 'fa-IR';
   const userName = typeof body.userName === 'string' && body.userName.trim() ? body.userName.trim().slice(0, 40) : 'عرفان';
   const history = sanitizeHistory(body.history);
+  let image = null;
+  if (typeof body.screenImage === 'string' && body.screenImage.length > 100) {
+    const mime = typeof body.screenImageMime === 'string' ? body.screenImageMime : 'image/jpeg';
+    image = { mime, data: body.screenImage };
+  }
 
   // v3.1: the phone may send the recorded audio instead of text. Gemini
   // transcribes it and answers in the same call.
@@ -523,7 +539,7 @@ export async function handleConverse(req, res) {
   let result;
   // v3.2: a fast text model for spoken turns (CONVERSE_PROVIDER), with the
   // default provider as the safety net when it is slow or fails.
-  const fastName = !sel.apiKey && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : null;
+  const fastName = !sel.apiKey && !image && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : null;
   if (fastName) {
     try {
       const r = await getProvider(fastName).generatePlan({
@@ -551,6 +567,7 @@ export async function handleConverse(req, res) {
       // Free-form JSON (no constrained decoding) is the default: with a
       // responseSchema, flash-lite tends to loop inside task_goal.
       schema: useConverseSchema(req) ? converseSchema() : null,
+      image,
       apiKey: sel.apiKey,
       model: sel.model,
       temperature: 0.4,

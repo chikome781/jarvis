@@ -62,6 +62,25 @@ object FieldKind {
         val ascii = Digits.toAscii(text).trim()
         return if (ascii.isNotEmpty() && ascii.all { it.isDigit() || it in "+-() " }) ascii else text
     }
+
+    private val recipientAlias = Regex("recipient|\bto\b|گیرنده|شماره|مخاطب|به:", RegexOption.IGNORE_CASE)
+    private val messageAlias = Regex("message|body|compose|sms|متن|پیام", RegexOption.IGNORE_CASE)
+    private val searchAlias = Regex("search|query|find|جستجو", RegexOption.IGNORE_CASE)
+
+    /** True when this field matches a requested [target] label (e.g. "Recipient", "Message", "Search"). */
+    fun matchesTarget(target: String, hint: String?, text: String?, resId: String?, desc: String?): Boolean {
+        val t = LabelMatch.norm(target)
+        if (t.isEmpty()) return false
+        val id = resId?.substringAfterLast('/')?.replace('_', ' ')
+        val candidates = listOfNotNull(hint, desc, id, text?.takeIf { it.length < 60 })
+        for (needle in LabelMatch.alternatives(target)) {
+            if (candidates.any { LabelMatch.score(it, needle) > 0 }) return true
+        }
+        if (recipientAlias.containsMatchIn(t) && candidates.any { recipientAlias.containsMatchIn(it) }) return true
+        if (messageAlias.containsMatchIn(t) && candidates.any { messageAlias.containsMatchIn(it) }) return true
+        if (searchAlias.containsMatchIn(t) && candidates.any { searchAlias.containsMatchIn(it) }) return true
+        return false
+    }
 }
 
 object LabelMatch {
@@ -127,6 +146,9 @@ object SubmitTargets {
             if (!isSubmitLabel(n.desc ?: n.text, n.resId)) return@forEachIndexed
             val cy = (n.t + n.b) / 2
             val cx = (n.l + n.r) / 2
+            val id = n.resId?.substringAfterLast('/')?.lowercase() ?: ""
+            val explicitSubmitId = id.contains("send") || id.contains("submit") || id == "search_go_btn"
+            if (!explicitSubmitId && kotlin.math.abs(cy - fy) > 350) return@forEachIndexed
             val sameRow = cy in (field.t - 40)..(field.b + 40)
             val d = (cx - fx).toLong() * (cx - fx) + (cy - fy).toLong() * (cy - fy) * 4 + if (sameRow) 0 else 4_000_000L
             if (d < bestD) { bestD = d; best = i }

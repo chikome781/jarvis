@@ -86,7 +86,7 @@ object ScreenRenderer {
             ("message" in ids && ids.any { it == "button1" || it == "button2" || it == "button3" })
         val area = (w.r - w.l).toLong() * (w.b - w.t)
         val full = screenW.toLong() * screenH
-        val small = full > 0 && area in 1 until (full * 0.8).toLong() && w.t > 0 && w.b < screenH
+        val small = full > 0 && area in 1 until (full * 0.8).toLong() && w.t > 0 && w.b <= screenH
         val popup = small && w.type in setOf("APPLICATION", "SYSTEM") && clickables in 1..6 && nodes < 60
         return dialogIds || dialogClass || popup
     }
