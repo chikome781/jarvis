@@ -13,10 +13,10 @@
     "api/converse.js": {
       "maxDuration": 45
     },
-    "api/tts.js": {
-      "maxDuration": 60
-    },
     "api/stt.js": {
+      "maxDuration": 30
+    },
+    "api/tts.py": {
       "maxDuration": 30
     }
   },

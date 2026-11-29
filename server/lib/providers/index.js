@@ -44,5 +44,6 @@ export function keyEnvFor(name) {
 
 export function isConfigured(name = process.env.AI_PROVIDER || 'gemini') {
   const env = keyEnvFor(name);
+  if (env === 'GEMINI_API_KEY' && process.env.KAGGLE_API_TOKEN && process.env.KAGGLE_API_TOKEN.trim()) return true;
   return Boolean(process.env[env] && process.env[env].trim());
 }

@@ -86,7 +86,7 @@ class ScreenController(
     }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): StepOutcome {
-        val ok = gesture { path ->
+        val ok = gesture(durationMs = durationMs.toLong().coerceIn(50L, 2000L)) { path ->
             path.moveTo(x1.toFloat(), y1.toFloat())
             path.lineTo(x2.toFloat(), y2.toFloat())
         }
@@ -95,32 +95,58 @@ class ScreenController(
         else StepOutcome(Step("swipe"), false, "اشاره انجام نشد")
     }
 
+    /**
+     * v3.2: scroll and VERIFY that the screen moved.
+     *
+     * v3.1 trusted performAction's boolean, which is true even when nothing
+     * moves, so it never fell back to a swipe and always said "scrolled"
+     * (13 blind scrolls in Samsung Settings). Now:
+     *   1. semantic scroll on the largest visible list;
+     *   2. if the screen did not change, a swipe that starts inside that list
+     *      (nested scrolling on One UI needs that), else across the screen;
+     *   3. if it still did not change, report failure so the model stops.
+     */
     suspend fun scroll(direction: String, amount: String): StepOutcome {
         val b = bridge ?: return notConnected()
-        // Semantic scroll first: it works inside lists and does not depend on
-        // screen size.
-        if (direction == "up" || direction == "down") {
-            if (b.scroll(direction)) {
-                delay(300)
-                return StepOutcome(Step("scroll"), true, data = "scrolled $direction")
+        val dir = direction.lowercase().trim().ifEmpty { "down" }
+        val stepRef = Step("scroll")
+        val target = b.findScrollTarget(dir)
+        val before = b.screenSignature()
+
+        if ((dir == "up" || dir == "down") && target != null) {
+            if (b.scrollNode(target.node, dir) && screenChanged(b, before)) {
+                return StepOutcome(stepRef, true, data = "scrolled $dir (list)")
             }
         }
-        // Fall back to a swipe across the middle of the screen.
-        val metrics = android.content.res.Resources.getSystem().displayMetrics
-        val w = metrics.widthPixels
-        val h = metrics.heightPixels
-        val fraction = when (amount) {
-            "small" -> 0.25f
-            "large" -> 0.8f
-            else -> 0.55f
+
+        val (w, h) = b.screenSize()
+        val sw = ScrollGeometry.swipeFor(dir, amount, target?.box, w, h)
+        val swiped = gesture(durationMs = 280L) { path ->
+            path.moveTo(sw.x1.toFloat(), sw.y1.toFloat())
+            path.lineTo(sw.x2.toFloat(), sw.y2.toFloat())
         }
-        val (x1, y1, x2, y2) = when (direction) {
-            "down" -> listOf(w / 2, (h * 0.75f).toInt(), w / 2, (h * (0.75f - fraction)).toInt())
-            "up" -> listOf(w / 2, (h * 0.25f).toInt(), w / 2, (h * (0.25f + fraction)).toInt())
-            "left" -> listOf((w * 0.8f).toInt(), h / 2, (w * (0.8f - fraction)).toInt(), h / 2)
-            else -> listOf((w * 0.2f).toInt(), h / 2, (w * (0.2f + fraction)).toInt(), h / 2)
+        if (swiped && screenChanged(b, before)) {
+            return StepOutcome(stepRef, true, data = "scrolled $dir (swipe)")
         }
-        return swipe(x1, y1, x2, y2, 300)
+        val msg = "scroll had no effect (end of list or not scrollable)"
+        return StepOutcome(stepRef, false, error = msg, data = msg)
+    }
+
+    /**
+     * Waits for the scroll to land and compares the screen fingerprint. A
+     * change is re-checked once: One UI's stretch/bounce overscroll moves the
+     * views for a moment at the end of a list and then springs back, which
+     * must not count as a scroll. An unchanged screen gets one late re-check
+     * for slow animations.
+     */
+    private suspend fun screenChanged(b: AccessibilityBridge, before: Long): Boolean {
+        delay(350)
+        if (b.screenSignature() != before) {
+            delay(250)
+            return b.screenSignature() != before
+        }
+        delay(300)
+        return b.screenSignature() != before
     }
 
     suspend fun type(text: String, submit: Boolean): StepOutcome {
@@ -193,12 +219,12 @@ class ScreenController(
 
     // ---------------------------------------------------------------- gesture
 
-    private suspend fun gesture(build: (Path) -> Unit): Boolean {
+    private suspend fun gesture(durationMs: Long = 60L, build: (Path) -> Unit): Boolean {
         val b = bridge ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
 
         val path = Path().apply(build)
-        val stroke = GestureDescription.StrokeDescription(path, 0, 60)
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         val description = GestureDescription.Builder().addStroke(stroke).build()
 
         return suspendCancellableCoroutine { cont ->

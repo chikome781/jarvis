@@ -116,7 +116,11 @@ class SessionFlowTest {
 
         val result = loop.run("کاری کن")
 
-        assertEquals(StopReason.MAX_ITERATIONS, result.reason)
-        assertTrue(result.speech.isNotBlank())
+        // v3.2: the same step failing 3 times in a row stops the run early
+        // (repeated-failure guard) with an honest Persian message, instead of
+        // running into the iteration cap.
+        assertEquals(StopReason.FAILED, result.reason)
+        assertTrue(result.speech.contains("متوقف"))
+        assertEquals(3, result.outcomes.size)
     }
 }

@@ -231,8 +231,12 @@ export async function handlePlan(req, res) {
 
   // 5. Call the model.
   let provider;
+  // v3.2: screen tasks can use a stronger model than chat (PLAN_PROVIDER /
+  // PLAN_MODEL), unless the app sent its own key.
+  const planOverride = !sel.apiKey && process.env.PLAN_PROVIDER ? process.env.PLAN_PROVIDER : null;
+  const planModel = planOverride ? (process.env.PLAN_MODEL || null) : sel.model;
   try {
-    provider = getProvider(providerName);
+    provider = getProvider(planOverride || providerName);
   } catch (err) {
     log('error', 'misconfigured', { requestId, reason: err.message });
     json(res, 500, { error: 'bad_provider', message: errorMessage('bad_provider') },
@@ -253,8 +257,17 @@ export async function handlePlan(req, res) {
       schema,
       image,
       apiKey: sel.apiKey,
-      model: sel.model,
+      model: planModel,
       timeoutMs: Number(process.env.MODEL_TIMEOUT_MS || 20000),
+    }).catch(async (err) => {
+      // The stronger plan model failed (empty/garbled reply, proxy hiccup):
+      // answer with the default model instead of failing the step.
+      if (!planOverride) throw err;
+      log('warn', 'plan_model_fallback', { requestId, code: err.code || 'provider_error', detail: String(err.message).slice(0, 200) });
+      return getProvider(providerName).generatePlan({
+        system, user, schema, image, apiKey: null, model: null,
+        timeoutMs: Number(process.env.MODEL_TIMEOUT_MS || 20000),
+      });
     });
   } catch (err) {
     const code = err.code || 'provider_error';
@@ -535,7 +548,7 @@ export async function handleTts(req, res) {
   if (!text) { json(res, 400, { error: 'missing_text' }, headers); return; }
   if (text.length > MAX_TTS_CHARS) { json(res, 413, { error: 'text_too_long', max: MAX_TTS_CHARS }, headers); return; }
   const appGeminiKey = sel.providerName === 'gemini' ? sel.apiKey : null;
-  if (!appGeminiKey && !process.env.GEMINI_API_KEY) {
+  if (!appGeminiKey && !(process.env.GEMINI_API_KEY || process.env.KAGGLE_API_TOKEN)) {
     json(res, 500, { error: 'server_misconfigured', message: 'TTS needs GEMINI_API_KEY on the server.' }, headers);
     return;
   }
@@ -592,7 +605,7 @@ async function transcribe({ sel, audio, timeoutMs }) {
 }
 
 async function converseFromAudio({ res, requestId, started, sel, headers, audio, locale, userName, history }) {
-  if (!(sel.providerName === 'gemini' && sel.apiKey) && !process.env.GEMINI_API_KEY) {
+  if (!(sel.providerName === 'gemini' && sel.apiKey) && !(process.env.GEMINI_API_KEY || process.env.KAGGLE_API_TOKEN)) {
     json(res, 500, { error: 'server_misconfigured', message: 'Speech recognition needs GEMINI_API_KEY on the server.' }, headers);
     return;
   }
@@ -664,7 +677,7 @@ export async function handleStt(req, res) {
   const audio = readAudio(body);
   if (audio.error) { json(res, audio.status, { error: audio.error }, headers); return; }
   if (!audio.audio) { json(res, 400, { error: 'missing_audio' }, headers); return; }
-  if (!(sel.providerName === 'gemini' && sel.apiKey) && !process.env.GEMINI_API_KEY) {
+  if (!(sel.providerName === 'gemini' && sel.apiKey) && !(process.env.GEMINI_API_KEY || process.env.KAGGLE_API_TOKEN)) {
     json(res, 500, { error: 'server_misconfigured', message: 'Speech recognition needs GEMINI_API_KEY on the server.' }, headers);
     return;
   }

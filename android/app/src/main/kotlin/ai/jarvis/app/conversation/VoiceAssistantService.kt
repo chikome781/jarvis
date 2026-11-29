@@ -39,6 +39,7 @@ import ai.jarvis.core.RunResult
 import ai.jarvis.core.Step
 import ai.jarvis.core.StepOutcome
 import ai.jarvis.core.StopReason
+import ai.jarvis.core.TaskNote
 import ai.jarvis.core.Ui
 import ai.jarvis.core.voice.VoiceIntents
 import kotlinx.coroutines.CancellationException
@@ -372,9 +373,12 @@ class VoiceAssistantService : Service() {
 
         // A phone task: short acknowledgement, then act visibly.
         if (resp.replyText.isNotBlank()) speak(resp.replyText, snap)
-        val result = runTask(resp.taskGoal, snap)
+        val run = runTask(resp.taskGoal, snap)
+        val result = run.result
         val spoken = describeResult(result, snap)
-        history.add("assistant", spoken)
+        // v3.2: the reply plus a compact note of the steps (also when the user
+        // stopped it), so the next /api/converse call knows what happened.
+        history.add("assistant", spoken + "\n" + run.note)
         speak(spoken, snap)
         // pause_for_user (OTP / final pay): the screen is the user's now; a
         // listening mic would only get in the way.
@@ -398,7 +402,10 @@ class VoiceAssistantService : Service() {
 
     // --------------------------------------------------------------------- task
 
-    private suspend fun runTask(goal: String, snap: SettingsStore.Snapshot): RunResult? = coroutineScope {
+    /** v3.2: the run's result (null when the user stopped it) and the history note of its steps. */
+    private class TaskRun(val result: RunResult?, val note: String)
+
+    private suspend fun runTask(goal: String, snap: SettingsStore.Snapshot): TaskRun = coroutineScope {
         stopRequestedByVoice = false
         var stepNo = 0
         VoiceSession.add(VoiceSession.Kind.STEP, goal)
@@ -448,7 +455,8 @@ class VoiceAssistantService : Service() {
             stopWatcher = null
             taskJob = null
         }
-        result
+        val note = if (result != null) TaskNote.format(goal, result) else TaskNote.format(goal, loop.stepLog, null)
+        TaskRun(result, note)
     }
 
     /**

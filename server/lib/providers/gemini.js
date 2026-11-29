@@ -5,6 +5,7 @@
  */
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+import { kaggleEnabled, kaggleGemini, resetKaggleCache } from '../kaggle.js';
 
 /**
  * Gemini's responseSchema is a restricted subset of JSON Schema. It rejects
@@ -51,7 +52,13 @@ export const geminiProvider = {
   name: 'gemini',
 
   async generatePlan({ system, user, schema, image, apiKey, model: modelOverride, timeoutMs = 45000, signal, temperature = 0.2, maxOutputTokens = 2048 }) {
-    const key = apiKey || process.env.GEMINI_API_KEY;
+    let key = apiKey || process.env.GEMINI_API_KEY;
+    let viaKaggle = false;
+    let kaggleBase = null;
+    if (!key && kaggleEnabled()) {
+      const kg = await kaggleGemini();
+      key = kg.key; kaggleBase = kg.base; viaKaggle = true;
+    }
     if (!key) throw Object.assign(new Error('No Gemini key: set it in the app settings or GEMINI_API_KEY'), { code: 'no_key' });
 
     const model = modelOverride || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
@@ -59,7 +66,7 @@ export const geminiProvider = {
     if (image && image.data) userParts.push({ inline_data: { mime_type: image.mime || 'image/jpeg', data: image.data } });
     // GEMINI_ENDPOINT_OVERRIDE exists so the test suite can point at a local
     // server that impersonates the API. It is never set in production.
-    const base = process.env.GEMINI_ENDPOINT_OVERRIDE || ENDPOINT;
+    const base = kaggleBase || process.env.GEMINI_ENDPOINT_OVERRIDE || ENDPOINT;
 
     const body = {
       systemInstruction: { parts: [{ text: system }] },
@@ -68,6 +75,10 @@ export const geminiProvider = {
         temperature,
         maxOutputTokens,
         responseMimeType: 'application/json',
+        // Gemini 3 thinks by default; for a voice assistant that costs seconds and can eat
+        // the whole output budget (MAX_TOKENS). Keep it minimal unless overridden.
+        ...(/^gemini-3/.test(model) && process.env.GEMINI_THINKING !== 'default'
+          ? { thinkingConfig: { thinkingLevel: process.env.GEMINI_THINKING || 'minimal' } } : {}),
         ...(schema ? { responseSchema: toGeminiSchema(schema) } : {}),
       },
       safetySettings: [
@@ -96,6 +107,11 @@ export const geminiProvider = {
       }, timeoutMs, signal);
       data = await res.json().catch(() => ({}));
       if (res.ok) { lastErr = null; break; }
+      if (viaKaggle && (res.status === 401 || res.status === 403) && i === 0) {
+        resetKaggleCache();
+        key = (await kaggleGemini({ fresh: true })).key;
+        continue;
+      }
       lastErr = providerError('gemini', res.status, data);
       const busy = res.status === 503 || res.status === 429 || res.status === 500
         || /no longer available|not found/i.test(data?.error?.message || '');

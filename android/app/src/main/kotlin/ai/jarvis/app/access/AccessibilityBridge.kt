@@ -1,5 +1,7 @@
 package ai.jarvis.app.access
 
+import ai.jarvis.app.exec.ScrollGeometry
+import ai.jarvis.app.exec.ScrollGeometry.Axis
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Rect
@@ -217,25 +219,127 @@ class AccessibilityBridge : AccessibilityService() {
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
-    fun scroll(direction: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val action = when (direction) {
+    /** v3.2: the scrollable the next scroll acts on, with its on-screen bounds. */
+    class ScrollTarget(val node: AccessibilityNodeInfo, val box: ScrollGeometry.Box)
+
+    /**
+     * v3.2: picks the LARGEST visible scrollable (vertical lists preferred for
+     * up/down) instead of the first one depth-first, which on Samsung Settings
+     * was often the collapsing app bar or a small container.
+     */
+    fun findScrollTarget(direction: String): ScrollTarget? {
+        val root = rootInActiveWindow ?: return null
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        val cands = mutableListOf<ScrollGeometry.Candidate>()
+        collectScrollables(root, 0, nodes, cands)
+        val (w, h) = screenSize()
+        val i = ScrollGeometry.pick(cands, direction, w, h) ?: return null
+        return ScrollTarget(nodes[i], cands[i].box)
+    }
+
+    private fun collectScrollables(
+        node: AccessibilityNodeInfo?,
+        depth: Int,
+        nodes: MutableList<AccessibilityNodeInfo>,
+        out: MutableList<ScrollGeometry.Candidate>,
+    ) {
+        if (node == null || depth > 40 || nodes.size > 40) return
+        if (node.isScrollable && node.isVisibleToUser) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.width() > 0 && r.height() > 0) {
+                nodes += node
+                out += ScrollGeometry.Candidate(
+                    ScrollGeometry.Box(r.left, r.top, r.right, r.bottom),
+                    axisOf(node),
+                )
+            }
+        }
+        for (i in 0 until node.childCount) collectScrollables(node.getChild(i), depth + 1, nodes, out)
+    }
+
+    private fun axisOf(node: AccessibilityNodeInfo): Axis {
+        val ids = runCatching { node.actionList.map { it.id } }.getOrDefault(emptyList())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val up = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+            val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+            val left = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
+            val right = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+            val v = up in ids || down in ids
+            val hz = left in ids || right in ids
+            if (v && !hz) return Axis.VERTICAL
+            if (hz && !v) return Axis.HORIZONTAL
+        }
+        val cls = node.className?.toString() ?: ""
+        if (cls.contains("HorizontalScrollView") || cls.contains("ViewPager")) return Axis.HORIZONTAL
+        node.collectionInfo?.let { ci ->
+            if (ci.rowCount > 1 && ci.columnCount <= 1) return Axis.VERTICAL
+            if (ci.columnCount > 1 && ci.rowCount <= 1) return Axis.HORIZONTAL
+        }
+        if (cls.contains("ListView") || cls.contains("RecyclerView") || cls.contains("ScrollView") ||
+            cls.contains("GridView")
+        ) return Axis.VERTICAL
+        return Axis.UNKNOWN
+    }
+
+    /** Semantic scroll on one node. True only means the node accepted the action, NOT that anything moved. */
+    fun scrollNode(node: AccessibilityNodeInfo, direction: String): Boolean {
+        val primary = when (direction) {
             "up" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
             "down" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             else -> return false
         }
-        // Prefer a scrollable node that is actually on screen.
-        val scrollable = findScrollable(root, 0)
-        return (scrollable ?: root).performAction(action)
+        if (node.performAction(primary)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val alt = if (direction == "up") AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+            else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+            return node.performAction(alt)
+        }
+        return false
     }
 
-    private fun findScrollable(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 30) return null
-        if (node.isScrollable && node.isVisibleToUser) return node
-        for (i in 0 until node.childCount) {
-            findScrollable(node.getChild(i), depth + 1)?.let { return it }
+    /** Kept for compatibility; v3.2 callers use findScrollTarget + scrollNode and verify the effect. */
+    fun scroll(direction: String): Boolean {
+        val target = findScrollTarget(direction)
+        return target?.let { scrollNode(it.node, direction) } ?: false
+    }
+
+    /** Screen size from the active window's root bounds, falling back to display metrics. */
+    fun screenSize(): Pair<Int, Int> {
+        val r = Rect()
+        rootInActiveWindow?.getBoundsInScreen(r)
+        val m = resources.displayMetrics
+        val w = if (r.width() > 0) maxOf(r.right, m.widthPixels) else m.widthPixels
+        val h = if (r.height() > 0) maxOf(r.bottom, m.heightPixels) else m.heightPixels
+        return w to h
+    }
+
+    /**
+     * v3.2: a cheap fingerprint of what is on screen (labels + bounds of up to
+     * 250 visible nodes). Two equal signatures before/after a scroll mean the
+     * scroll had no visible effect.
+     */
+    fun screenSignature(): Long {
+        val root = rootInActiveWindow ?: return 0L
+        var hash = 1125899906842597L
+        val count = intArrayOf(0)
+        fun mix(v: Int) { hash = 31 * hash + v }
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || count[0] > 250) return
+            if (node.isVisibleToUser) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    count[0]++
+                    mix(r.left); mix(r.top); mix(r.right); mix(r.bottom)
+                    mix((node.text?.toString() ?: node.contentDescription?.toString() ?: "").hashCode())
+                }
+            }
+            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
         }
-        return null
+        mix((root.packageName?.toString() ?: "").hashCode())
+        visit(root, 0)
+        return hash
     }
 
     /**

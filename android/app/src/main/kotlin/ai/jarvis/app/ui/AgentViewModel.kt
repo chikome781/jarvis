@@ -23,6 +23,7 @@ import ai.jarvis.core.RunResult
 import ai.jarvis.core.Step
 import ai.jarvis.core.StepOutcome
 import ai.jarvis.core.StopReason
+import ai.jarvis.core.TaskNote
 import ai.jarvis.core.Turn
 import ai.jarvis.core.Ui
 import kotlinx.coroutines.CompletableDeferred
@@ -152,7 +153,13 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 VoiceSession.add(VoiceSession.Kind.STEP, resp.taskGoal)
                 VoiceSession.set(VoiceSession.Phase.ACTING)
                 val loop = AgentLoop(planner = bridge, device = device, ui = ui, maxIterations = snap.maxIterations)
-                val result = loop.run(resp.taskGoal, history.toList(), snap.locale)
+                val result = try {
+                    loop.run(resp.taskGoal, history.toList(), snap.locale)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // v3.2: stopped by the user — still remember what was done.
+                    remember("assistant", TaskNote.format(resp.taskGoal, loop.stepLog, null))
+                    throw e
+                }
                 val spoken = when (result.reason) {
                     StopReason.MAX_ITERATIONS -> if (lastFa) "به سقف مراحل رسیدم و کار تمام نشد." else "I hit the step limit before finishing."
                     StopReason.FAILED -> result.speech.ifBlank { if (lastFa) "نشد." else "That didn't work." }
@@ -160,7 +167,9 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                     else -> result.speech.ifBlank { if (lastFa) "انجام شد." else "Done." }
                 }
                 VoiceSession.add(if (result.reason == StopReason.FAILED) VoiceSession.Kind.ERROR else VoiceSession.Kind.JARVIS, spoken)
-                remember("assistant", spoken)
+                // v3.2: the reply plus a compact note of the steps, so the next
+                // /api/converse call knows what actually happened.
+                remember("assistant", spoken + "\n" + TaskNote.format(resp.taskGoal, result))
                 if (snap.speakReplies) speakQuietly(spoken)
             } finally {
                 _running.value = false
