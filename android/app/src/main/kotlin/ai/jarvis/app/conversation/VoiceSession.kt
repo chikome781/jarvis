@@ -57,9 +57,27 @@ object VoiceSession {
     fun add(kind: Kind, text: String) {
         if (text.isBlank()) return
         _lines.value = (_lines.value + Line(kind, text.trim())).takeLast(120)
+        // v3.3: written through to disk, so lines from the voice service (side
+        // key / overlay, app closed) are in the chat after One UI kills the process.
+        store?.addLine(kind.name, text)
     }
 
-    fun clearLines() { _lines.value = emptyList() }
+    @Volatile private var store: ai.jarvis.core.ChatLog? = null
+
+    /** v3.3: loads the saved transcript and persists every new line to [log]. */
+    fun attach(log: ai.jarvis.core.ChatLog) {
+        store = log
+        val saved = log.lines.mapNotNull { l -> runCatching { Line(Kind.valueOf(l.kind), l.text) }.getOrNull() }
+        _lines.value = saved.takeLast(120)
+    }
+
+    /** v3.3: a model-history turn (user / assistant + task note) in the shared store. */
+    fun remember(role: String, content: String) { store?.addTurn(role, content) }
+
+    /** The shared model history (typed chat and voice), oldest first. */
+    fun recentTurns(n: Int = 12): List<ai.jarvis.core.Turn> = store?.recentTurns(n).orEmpty()
+
+    fun clearLines() { _lines.value = emptyList(); store?.clear() }
     fun error(msg: String?) { _error.value = msg }
 
     /** Pill / notification text for a state. */

@@ -29,7 +29,7 @@ object AudioCapture {
 
     const val SAMPLE_RATE = 16_000
     private const val TAG = "JarvisCapture"
-    private const val PRE_ROLL_MS = 300
+    private const val PRE_ROLL_MS = 500
     private const val TAIL_KEEP_MS = 250
 
     sealed class Result {
@@ -75,8 +75,8 @@ object AudioCapture {
             return@withContext Result.Error("میکروفون باز نشد (شاید برنامه‌ی دیگری از آن استفاده می‌کند).")
         }
         val ns = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
-        val preRoll = ArrayDeque<ShortArray>()
-        val preRollFrames = PRE_ROLL_MS / ep.frameMs
+        // v3.3: fixed ring of the last 500 ms before speech was detected.
+        val preRoll = ai.jarvis.core.voice.PreRollRing(PRE_ROLL_MS / ep.frameMs)
         val out = ShortArrayBuilder(SAMPLE_RATE * 6)
         var lastVoicedEnd = 0
         _speaking.value = false
@@ -94,14 +94,12 @@ object AudioCapture {
                 val ev = ep.offer(frame)
                 _level.value = ep.level()
                 if (!ep.speechStarted && ev != Endpointer.Event.END && ev != Endpointer.Event.MAX) {
-                    preRoll.addLast(frame.copyOf())
-                    while (preRoll.size > preRollFrames) preRoll.removeFirst()
+                    preRoll.push(frame)
                 } else {
                     if (ev == Endpointer.Event.SPEECH_START) {
                         _speaking.value = true
                         onSpeechStart()
-                        preRoll.forEach { out.add(it) }
-                        preRoll.clear()
+                        preRoll.drain().forEach { out.add(it) }
                     }
                     out.add(frame)
                     if (ep.lastRms > ep.threshold()) lastVoicedEnd = out.size

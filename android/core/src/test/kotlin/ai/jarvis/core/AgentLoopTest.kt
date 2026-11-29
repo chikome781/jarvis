@@ -36,6 +36,10 @@ private class FakeDevice(
     override suspend fun deviceState(): JsonObject =
         JsonObject(mapOf("foregroundApp" to JsonPrimitive("com.test")))
 
+    /** v3.3: the loop's own screen read after acting (not counted as a planned step). */
+    var observes = 0
+    override suspend fun observe(): StepOutcome { observes++; return StepOutcome(Step("read_screen"), true, data = "APP: com.test") }
+
     override fun needsConfirmation(step: Step): Boolean = Guard.needsConfirmation(step)
 
     override suspend fun confirm(step: Step): Boolean {
@@ -63,7 +67,10 @@ private fun step(action: String, vararg params: Pair<String, String>) =
 class AgentLoopTest {
 
     @Test
-    fun `a single plan that finishes stops after one iteration`() = runTest {
+    fun `a plan that acts and says done is verified on screen before it is believed`() = runTest {
+        // v3.3: was "stops after one iteration". A done=true batched with the
+        // action it claims is now checked: the screen is read and the model is
+        // asked once more with it. The early «باز کردم» is not spoken.
         val planner = FakePlanner(mutableListOf(
             PlanResponse(speech = "باز کردم", steps = listOf(step("open_app", "app" to "Instagram")), done = true),
         ))
@@ -74,9 +81,13 @@ class AgentLoopTest {
         val result = loop.run("اینستاگرام را باز کن")
 
         assertEquals(StopReason.DONE, result.reason)
-        assertEquals(1, result.iterations)
+        assertEquals(2, result.iterations)
         assertEquals(1, device.executed.size)
-        assertEquals("باز کردم", result.speech)
+        assertEquals(1, device.observes)
+        assertEquals(true, planner.requests[1].observation?.fresh)
+        assertTrue("باز کردم" !in ui.spoken)
+        assertEquals("تمام", result.speech)
+        assertTrue(result.verified)
     }
 
     @Test
@@ -103,8 +114,9 @@ class AgentLoopTest {
         val result = loop.run("جستجو کن")
 
         assertEquals(StopReason.DONE, result.reason)
-        assertEquals(2, result.iterations)
-        assertEquals(2, planner.requests.size)
+        // v3.3: the tap is followed by a screen read and one more (verifying) call.
+        assertEquals(3, result.iterations)
+        assertEquals(3, planner.requests.size)
 
         // The second request must be a continuation carrying the observation.
         val second = planner.requests[1]

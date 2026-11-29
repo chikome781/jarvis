@@ -71,6 +71,8 @@ export function validatePlan(raw) {
     if (clean) out.steps.push(clean);
   }
 
+  enforceVerification(out, dropped);
+
   if (out.steps.length === 0 && !out.done && !out.needs_user) {
     // A plan with nothing runnable is a failure, not a success.
     out.done = true;
@@ -78,6 +80,32 @@ export function validatePlan(raw) {
   }
 
   return { plan: out, dropped };
+}
+
+/** Actions that only look; everything else changes the phone. */
+export const PASSIVE = new Set([
+  'read_screen', 'screenshot', 'wait', 'get_device_state', 'get_battery', 'list_apps', 'list_files',
+  'speak', 'notify', 'ask_user', 'pause_for_user', 'finish', 'copy_to_clipboard',
+]);
+
+/**
+ * v3.3 verification rule. A `finish` / done=true in the same batch as
+ * state-changing steps is a guess: the model has not seen what those steps
+ * did (Samsung's "Their phone number isn't valid" dialog). Convert it into:
+ * run the steps, then read_screen, and ask again. The premature claim is not
+ * spoken. Returns true when it converted.
+ */
+export function enforceVerification(out, dropped = []) {
+  const acts = out.steps.some((s) => !PASSIVE.has(s.action));
+  const finishes = out.steps.some((s) => s.action === 'finish');
+  if (!acts || !(finishes || out.done)) return false;
+  out.steps = out.steps.filter((s) => s.action !== 'finish');
+  if (out.steps.at(-1)?.action !== 'read_screen') out.steps.push({ action: 'read_screen', params: {}, confirm_before: false });
+  out.done = false;
+  out.speech = '';
+  out.verify_pending = true;
+  dropped.push('finish/done batched with state-changing steps: replaced by read_screen (verify before claiming success)');
+  return true;
 }
 
 /** Validates one step. Returns null when the step cannot be run. */
@@ -136,6 +164,14 @@ export function validateStepResponse(raw) {
   const candidate = raw?.step
     ?? (Array.isArray(raw?.steps) ? raw.steps[0] : null);
   if (candidate) out.step = validateStep(candidate, dropped);
+  if (out.step && out.done && !PASSIVE.has(out.step.action)) {
+    const tmp = { steps: [out.step], done: true, speech: out.speech };
+    enforceVerification(tmp, dropped);
+    out.steps = tmp.steps;
+    out.done = false;
+    out.speech = '';
+    out.verify_pending = true;
+  }
   if (!out.step && !out.done && !out.needs_user) out.done = true;
   return { plan: out, dropped };
 }

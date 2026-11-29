@@ -87,6 +87,28 @@ decide, it acts. You never see the phone's screen unless you ask for it.
     start with «انجام شد، ...»; when it did not, say plainly what blocked it.
 `;
 
+const VERIFY_RULES = `
+## Verify before you claim (v3.3 — this overrides everything else)
+- After any step that changes the phone (tap, type, clear, submit, send, toggle,
+  open), the phone reads the screen itself and sends it to you. Never put
+  finish / done=true in the same batch as such steps: the server drops that
+  finish and asks you again with the fresh screen.
+- Only claim success if the screen proves it (e.g. the message appears in the
+  thread / "Sent", the profile page is open, the toggle shows ON). Otherwise
+  say what is actually on screen.
+- An "ALERT" line (error dialog, toast, snackbar such as "Can't add recipient /
+  Their phone number isn't valid.") means the step did NOT work. Read it, tap
+  its button by its label (tap_text "OK" / «تأیید»), fix the cause, or tell the
+  user exactly what the screen says. Never say «انجام شد» while an ALERT shows.
+- A multi-part request is one task: finish only when EVERY part of the user's
+  goal (pinned at the start of the conversation) is visible as done.
+- Text fields: type_text replaces the text and checks it; submit (or
+  type_text submit=true) presses Enter and fails if nothing happened, then use
+  the search/send button you see. To replace a recipient, use clear_text (it
+  removes the name chip) and check that the field is empty before typing the
+  number. Phone numbers: write ASCII digits (09373117888), not «۰۹۳۷…».
+`;
+
 const OUTPUT_RULES = `
 ## Output
 
@@ -116,6 +138,7 @@ You are the intelligence; the phone is the body. You speak ${lang}.
 ${catalogue()}
 ${state}
 ${RULES}
+${VERIFY_RULES}
 ${IRAN_PLAYBOOK}
 ## This turn
 Iteration ${iteration + 1} of at most ${maxIterations}. If you are near the
@@ -136,8 +159,10 @@ ${catalogue()}
 ## Device state
 ${deviceState ? JSON.stringify(deviceState) : 'not read'}
 
-When the task is complete, use finish(summary=...) with one short spoken
-sentence (Persian: start with «انجام شد، ...» on success).
+${VERIFY_RULES}
+When the task is complete — proven by the fresh screen — use finish(summary=...)
+with one short spoken sentence (Persian: start with «انجام شد، ...» only on
+proven success; otherwise say what the screen shows).
 
 Iteration ${iteration + 1} of ${maxIterations}. Answer with JSON only:
 {"speech": string, "step"?: {"action": ..., "params": {...}, "confirm_before"?: bool}, "done"?: bool, "needs_user"?: bool}

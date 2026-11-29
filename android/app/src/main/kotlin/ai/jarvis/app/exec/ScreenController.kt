@@ -31,11 +31,11 @@ class ScreenController(
 
     fun read(): StepOutcome {
         val b = bridge ?: return notConnected()
-        val text = b.readScreen()
-        return if (text.startsWith("SCREEN_UNAVAILABLE")) {
-            StepOutcome(Step("read_screen"), false, text)
+        val r = b.readScreenRendered()
+        return if (r.text.startsWith("SCREEN_UNAVAILABLE")) {
+            StepOutcome(Step("read_screen"), false, r.text)
         } else {
-            StepOutcome(Step("read_screen"), true, data = text)
+            StepOutcome(Step("read_screen"), true, data = r.text, alert = r.alert)
         }
     }
 
@@ -149,30 +149,145 @@ class ScreenController(
         return b.screenSignature() != before
     }
 
+    /**
+     * v3.3 type_text: ONE setText, verified.
+     *
+     * v3.2 on Instagram: the search box on Explore is a fake (non-editable)
+     * button, so "no text field" failed → the strong model re-planned → tap →
+     * type again: several model round trips for one word («عرفان» took ages).
+     * Now: when nothing editable is focused, a visible search/«جستجو» box is
+     * tapped first and we wait (≤1.5 s) for the real field; then one setText,
+     * then the field is re-read to confirm the text landed. Persian digits are
+     * turned into ASCII for phone/number/recipient fields (Samsung Messages
+     * refused «۰۹۳۷…» with "Their phone number isn't valid").
+     */
     suspend fun type(text: String, submit: Boolean): StepOutcome {
+        val ref = Step("type_text")
         val b = bridge ?: return notConnected()
-        val root = b.rootInActiveWindow
-            ?: return StepOutcome(Step("type_text"), false, "پنجره‌ای فعال نیست")
-
-        val focused = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
-        val target = focused ?: findFirstEditable(root)
-            ?: return StepOutcome(Step("type_text"), false, "فیلد متنی روی صفحه پیدا نشد")
-
-        if (!target.isFocused) b.focus(target)
-        delay(120)
-
-        val ok = b.setText(target, text)
-        delay(150)
-        if (!ok) {
-            return StepOutcome(Step("type_text"), false, "نوشتن در فیلد ممکن نشد")
-        }
-        if (submit) {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                target.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        var target = editableTarget(b)
+        if (target == null) {
+            val opener = b.findByText("Search") ?: b.findByText("جستجو")
+            if (opener != null && b.clickNode(opener)) {
+                repeat(10) { if (target == null) { delay(150); target = editableTarget(b) } }
             }
-            delay(200)
         }
-        return StepOutcome(Step("type_text"), true, data = "typed ${text.length} chars")
+        val field = target ?: return StepOutcome(ref, false, "فیلد متنی روی صفحه پیدا نشد")
+        if (!field.isFocused) { b.focus(field); delay(80) }
+
+        val numeric = ai.jarvis.core.FieldKind.isNumeric(
+            field.inputType,
+            if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null,
+            null, field.viewIdResourceName, field.contentDescription?.toString(),
+        )
+        val wanted = ai.jarvis.core.FieldKind.textFor(text, numeric)
+        if (!b.setText(field, wanted)) {
+            return StepOutcome(ref, false, "نوشتن در فیلد ممکن نشد (setText رد شد)")
+        }
+        delay(120)
+        field.refresh()
+        val now = field.text?.toString()
+        // A recipient box may turn the number into a chip at once: then the
+        // text sits in a node next to the field, not in the field.
+        val shownElsewhere = !ai.jarvis.core.FieldClear.holds(now, wanted) && b.findByText(wanted) != null
+        if (!ai.jarvis.core.FieldClear.holds(now, wanted) && !shownElsewhere) {
+            return StepOutcome(ref, false, "the field does not show the typed text (now: \"${now ?: ""}\")",
+                data = "field text after typing: \"${now ?: ""}\"")
+        }
+        val note = if (wanted != text) " (digits converted to $wanted)" else ""
+        if (!submit) return StepOutcome(ref, true, data = "typed \"$wanted\"$note")
+        val sub = submitField(b, field)
+        return if (sub.ok) StepOutcome(ref, true, data = "typed \"$wanted\"$note and submitted (${sub.data})")
+        else StepOutcome(ref, false, error = "typed \"$wanted\"$note but ${sub.error}", data = sub.data)
+    }
+
+    private fun editableTarget(b: AccessibilityBridge): android.view.accessibility.AccessibilityNodeInfo? {
+        val focused = b.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        if (focused != null) return focused
+        for (root in b.windowRoots()) findFirstEditable(root)?.let { return it }
+        return null
+    }
+
+    /** v3.3 submit action / press_key(enter): Enter on the focused (or first) field, verified. */
+    suspend fun submit(): StepOutcome {
+        val b = bridge ?: return notConnected()
+        val field = editableTarget(b) ?: return StepOutcome(Step("submit"), false, "no text field to submit")
+        return submitField(b, field).copy(step = Step("submit"))
+    }
+
+    /**
+     * Enter that is checked: (1) ACTION_IME_ENTER, accepted AND the screen
+     * changed; (2) a search/send/«جستجو»/«ارسال» button next to the field;
+     * (3) the Enter/Search key of the keyboard window, tapped by its bounds;
+     * otherwise ok=false "Enter had no effect" — never a silent success.
+     */
+    private suspend fun submitField(b: AccessibilityBridge, field: android.view.accessibility.AccessibilityNodeInfo): StepOutcome {
+        val ref = Step("submit")
+        var before = b.screenSignature()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val accepted = field.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (accepted && screenChanged(b, before)) return StepOutcome(ref, true, data = "enter (IME action)")
+        }
+        before = b.screenSignature()
+        val fb = android.graphics.Rect().also { field.getBoundsInScreen(it) }
+        val fieldNode = ai.jarvis.core.UiNode(editable = true, l = fb.left, t = fb.top, r = fb.right, b = fb.bottom)
+        val pairs = b.windowRoots().flatMap { b.flatten(it) }
+        ai.jarvis.core.SubmitTargets.pick(pairs.map { it.second }, fieldNode)?.let { i ->
+            val (node, data) = pairs[i]
+            if (b.clickNode(node) && screenChanged(b, before)) {
+                return StepOutcome(ref, true, data = "tapped \"${data.desc ?: data.text ?: data.resId}\" next to the field")
+            }
+        }
+        before = b.screenSignature()
+        val keys = b.flatten(b.imeRoot())
+        ai.jarvis.core.SubmitTargets.pickImeEnter(keys.map { it.second })?.let { i ->
+            val k = keys[i].second
+            if (tap((k.l + k.r) / 2, (k.t + k.b) / 2).ok && screenChanged(b, before)) {
+                return StepOutcome(ref, true, data = "tapped the keyboard's ${k.desc ?: k.text} key")
+            }
+        }
+        val msg = "Enter had no effect (IME action, search/send button and keyboard key all left the screen unchanged)"
+        return StepOutcome(ref, false, error = msg, data = msg)
+    }
+
+    /**
+     * v3.3 clear_text: empties the focused/first field INCLUDING recipient
+     * chips, and verifies. setText("") clears plain text and chip spans; chips
+     * drawn as separate views are removed with their remove («x», «حذف») button.
+     * If a chip is still there, ok=false names it so the model can tap it.
+     */
+    suspend fun clearText(): StepOutcome {
+        val ref = Step("clear_text")
+        val b = bridge ?: return notConnected()
+        val field = editableTarget(b) ?: return StepOutcome(ref, false, "no text field to clear")
+        if (!field.isFocused) { b.focus(field); delay(60) }
+        b.setText(field, "")
+        delay(120)
+        repeat(6) {
+            val chips = chipsAround(b, field)
+            if (chips.first.isEmpty()) return@repeat
+            val remove = chips.second.firstOrNull() ?: return@repeat
+            b.clickNode(remove); delay(200)
+            field.refresh()
+        }
+        field.refresh()
+        val hint = if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null
+        val left = chipsAround(b, field).first
+        val now = field.text?.toString()
+        return if (ai.jarvis.core.FieldClear.isEmpty(now, hint, left)) StepOutcome(ref, true, data = "field is empty")
+        else StepOutcome(ref, false, error = "field still holds: " + (left + listOfNotNull(now?.takeIf { it != hint && it.isNotBlank() })).joinToString(", "),
+            data = "still in the field: " + (left + listOfNotNull(now)).joinToString(", "))
+    }
+
+    /** Chip labels next to [field] and the remove buttons found there. */
+    private fun chipsAround(b: AccessibilityBridge, field: android.view.accessibility.AccessibilityNodeInfo): Pair<List<String>, List<android.view.accessibility.AccessibilityNodeInfo>> {
+        val container = field.parent?.parent ?: field.parent ?: return emptyList<String>() to emptyList()
+        val pairs = b.flatten(container)
+        val fb = android.graphics.Rect().also { field.getBoundsInScreen(it) }
+        val fieldNode = ai.jarvis.core.UiNode(editable = true, hint = if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null,
+            l = fb.left, t = fb.top, r = fb.right, b = fb.bottom)
+        val chips = ai.jarvis.core.FieldClear.chips(pairs.map { it.second }, fieldNode)
+        val removers = pairs.filter { ai.jarvis.core.FieldClear.isRemoveButton(it.second) }.map { it.first }
+        return chips to removers
     }
 
     private fun findFirstEditable(
@@ -187,12 +302,19 @@ class ScreenController(
         return null
     }
 
-    fun pressKey(key: String): StepOutcome {
+    suspend fun pressKey(key: String): StepOutcome {
         val b = bridge ?: return notConnected()
+        if (key == "enter") return submit().copy(step = Step("press_key"))
+        if (key == "delete") {
+            val f = editableTarget(b) ?: return StepOutcome(Step("press_key"), false, "no text field")
+            val t = f.text?.toString().orEmpty()
+            val ok = b.setText(f, t.dropLast(1))
+            return StepOutcome(Step("press_key"), ok, if (ok) null else "delete failed", data = "deleted one character")
+        }
         val ok = when (key) {
-            "back" -> b.globalBack()
+            "back", "escape" -> b.globalBack()
             "home" -> b.globalHome()
-            "search" -> b.globalRecents()
+            "search" -> return submit().copy(step = Step("press_key"))
             else -> false
         }
         return if (ok) StepOutcome(Step("press_key"), true, data = "pressed $key")

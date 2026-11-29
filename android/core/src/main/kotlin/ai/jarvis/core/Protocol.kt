@@ -50,6 +50,10 @@ data class Observation(
     val ok: Boolean,
     val error: String? = null,
     val data: String? = null,
+    /** v3.3: text of an error dialog / toast / snackbar visible after the step ("Can't add recipient ..."). */
+    val alert: String? = null,
+    /** v3.3: true when [data] includes a screen read taken AFTER the last action. */
+    val fresh: Boolean? = null,
 )
 
 @Serializable
@@ -103,6 +107,8 @@ data class StepOutcome(
     val error: String? = null,
     val data: String? = null,
     val skipped: Boolean = false,
+    /** v3.3: error dialog / toast text the device saw (see ScreenRenderer). */
+    val alert: String? = null,
 )
 
 /** Why a run stopped. */
@@ -121,4 +127,6 @@ data class RunResult(
     val iterations: Int,
     /** v3.0: true when the model handed control to the user on screen (pause_for_user: OTP, final pay). */
     val pausedForUser: Boolean = false,
+    /** v3.3: true when the final speech was checked against a screen read taken after the last action. */
+    val verified: Boolean = false,
 )

@@ -75,6 +75,8 @@
     <string name="sensitivity_note">Lower = wakes more easily (and more false wakes). Voice training sets a personal threshold below this.</string>
     <string name="during_tasks">During tasks</string>
     <string name="stop_listen">Listen for “stop” (بسه / وایسا)</string>
+    <string name="continuous_listen">Continuous conversation</string>
+    <string name="continuous_listen_sub">Keep listening after every answer (default off: one command, then idle)</string>
     <string name="stop_listen_sub">The mic stays open while a task runs</string>
     <string name="setup_page">Setup &amp; permissions</string>
     <string name="setup_all_ok">Everything is set</string>

@@ -33,7 +33,7 @@ export function converseSchema() {
       intent: { type: 'string', enum: ['chat', 'task'] },
       task_goal: {
         type: 'string',
-        description: 'Only when intent is "task": ONE short self-contained instruction (max 25 words) for the phone agent, in the user\'s language. Empty string for chat.',
+        description: 'Only when intent is "task": the user\'s FULL request for the phone agent: every step, in the user\'s order (a chain like "open X, then do A, then B, then send it to Y" stays one goal), self-contained, in the user\'s language. Empty string for chat.',
       },
       end_conversation: { type: 'boolean', description: 'true only when the user is saying goodbye / ending the session.' },
     },
@@ -66,7 +66,7 @@ Never answer a Persian sentence in English.
 - "chat": questions, small talk, knowledge, advice, jokes, math, translations, opinions — anything you can answer by talking. Put the full spoken answer in reply_text. task_goal = "".
 - "task": the user wants something DONE ON THE PHONE (open/use an app, call, send a message, set an alarm/timer/reminder, play music, change a setting, search inside an app, order food, read what is on screen, take a photo, etc.). Then:
   - reply_text: a very short acknowledgement only (e.g. «باشه، الان انجامش می‌دم.»). Do NOT claim it is done — it has not happened yet.
-  - task_goal: ONE short sentence (at most 25 words) for the phone agent in the user's language, resolving references from the conversation ("بهش بگو" → who and what exactly). No explanations, no dates unless the user gave one, no extra wishes.
+  - task_goal: the user's WHOLE request for the phone agent in the user's language, resolving references from the conversation ("بهش بگو" → who and what exactly). If the user chained several steps ("open X, do A, then B, then send it to Y"), keep EVERY step, in order, in this one task_goal; never drop or split steps. Keep exact names, numbers and message text. No explanations, no extra wishes.
 - If a phone task is missing something essential (e.g. "پیام بده" without saying to whom), use "chat" and ask ONE short question.
 - Live facts you cannot know (today's news, exchange rates, weather now): either say honestly you are not sure, or make it a "task" (e.g. search it in the browser / Google app) when the user clearly wants the live value.
 - Payments: you may start an order as a task, but the user always enters the bank OTP (رمز پویا) himself.
@@ -148,14 +148,20 @@ export function salvageConverse(raw) {
 }
 
 /**
- * Small models sometimes keep writing after the instruction ("... و در صورت
- * نیاز ... و ..."). Keep the first sentence and at most 30 words.
+ * Small models sometimes keep writing after the instruction ("... (Note: ...").
+ * v3.3: a goal may be a whole CHAIN («باز کن. جستجو کن. پیام بده.»), so every
+ * sentence is kept (v3.2 kept only the first sentence and 30 words, which cut
+ * chains to their first step); only a trailing Note is dropped, with a wide cap.
  */
 export function tidyGoal(goal) {
   let g = String(goal || '').replace(/\s+/g, ' ').trim();
-  g = g.split(/(?<=[.!؟?])\s/)[0];
   g = g.replace(/\s*\((?:Note|note)[^)]*\)?.*$/, '').replace(/\s+Note:.*$/i, '');
+  // A trailing fragment that trails off ("و بعد هم..." / a cut-off "... و")
+  // is a ramble or a truncated answer, not a step: drop it.
+  const sentences = g.split(/(?<=[.!؟?])\s+/);
+  while (sentences.length > 1 && /(\.\.\.|…|\s(و|and|then))$/i.test(sentences[sentences.length - 1].trim())) sentences.pop();
+  g = sentences.join(' ');
   const words = g.split(' ');
-  if (words.length > 30) g = words.slice(0, 30).join(' ');
-  return g.slice(0, 400).trim();
+  if (words.length > 160) g = words.slice(0, 160).join(' ');
+  return g.slice(0, 1200).trim();
 }

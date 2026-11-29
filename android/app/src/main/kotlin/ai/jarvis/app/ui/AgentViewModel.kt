@@ -85,7 +85,6 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     val health: StateFlow<HealthResult?> = _health.asStateFlow()
 
     private var job: Job? = null
-    private val history = mutableListOf<Turn>()
     private var lastFa = true
 
     // ------------------------------------------------------------------- loop
@@ -135,7 +134,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 val snap = settings.snapshot()
                 VoiceSession.set(VoiceSession.Phase.THINKING)
                 val resp = try {
-                    bridge.converse(ConverseRequest(text, history.toList().takeLast(12), snap.locale, snap.userName))
+                    bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(12), snap.locale, snap.userName))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -154,7 +153,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 VoiceSession.set(VoiceSession.Phase.ACTING)
                 val loop = AgentLoop(planner = bridge, device = device, ui = ui, maxIterations = snap.maxIterations)
                 val result = try {
-                    loop.run(resp.taskGoal, history.toList(), snap.locale)
+                    loop.run(resp.taskGoal, VoiceSession.recentTurns(12), snap.locale)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // v3.2: stopped by the user — still remember what was done.
                     remember("assistant", TaskNote.format(resp.taskGoal, loop.stepLog, null))
@@ -180,10 +179,10 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** v3.3: the shared, persistent history (also written by the voice service). */
     private fun remember(role: String, content: String) {
         if (content.isBlank()) return
-        history += Turn(role, content)
-        if (history.size > 20) history.subList(0, history.size - 20).clear()
+        VoiceSession.remember(role, content)
     }
 
     private suspend fun speakQuietly(text: String) {
@@ -227,7 +226,6 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearTranscript() {
         VoiceSession.clearLines()
-        history.clear()
     }
 
     override fun onCleared() {

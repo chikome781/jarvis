@@ -35,6 +35,8 @@ enum class ActionSpec(
     SWIPE("swipe"),
     TYPE_TEXT("type_text"),
     PRESS_KEY("press_key"),
+    SUBMIT("submit"),
+    CLEAR_TEXT("clear_text"),
     WAIT("wait"),
 
     // device

@@ -117,7 +117,9 @@ export function speechActivity(b64) {
   if (!rms.length) return { checked: true, speechMs: 0, peakRms: 0 };
   const sorted = [...rms].sort((a, b) => a - b);
   const floor = sorted[Math.floor(sorted.length * 0.2)];
-  const thr = Math.max(Number(process.env.VAD_MIN_RMS || 350), floor * 3);
+  // v3.3: aligned with the phone's end-pointer (Endpointer: 180 RMS, 2.8x floor).
+  // 350 threw away quiet speech the A15 had already recorded ("it didn't hear me").
+  const thr = Math.max(Number(process.env.VAD_MIN_RMS || 160), floor * 2.8);
   const speechFrames = rms.filter((r) => r > thr).length;
   return { checked: true, speechMs: speechFrames * 20, peakRms: Math.round(sorted[sorted.length - 1]), floor: Math.round(floor) };
 }

@@ -119,16 +119,28 @@ export const ACTIONS = {
   },
   type_text: {
     group: 'screen',
-    desc: 'Type into the focused text field. Tap the field first if it is not focused.',
+    desc: 'Replace the text of the focused text field (one fast set + check that the text landed). Tap the field first if it is not focused; on a search screen whose box is only a button it is opened automatically. Persian digits are converted to ASCII in phone/number/recipient fields. With submit=true it presses Enter and REPORTS FAILURE if nothing happened.',
     params: {
       text: S('The text to enter.'),
       submit: B('Press the IME action (search/send/go) after typing.'),
     },
     risk: 'low',
   },
+  submit: {
+    group: 'screen',
+    desc: 'Press Enter/Search/Send for the focused text field and verify the screen changed: IME action, else the search/send button next to the field, else the keyboard\'s Enter key. Fails with "Enter had no effect" when nothing happened.',
+    params: {},
+    risk: 'low',
+  },
+  clear_text: {
+    group: 'screen',
+    desc: 'Empty the focused (or first) text field, INCLUDING recipient chips (e.g. a contact name in the To: box), and verify it is empty. Fails naming what is still there.',
+    params: {},
+    risk: 'low',
+  },
   press_key: {
     group: 'screen',
-    desc: 'Press a hardware/soft key.',
+    desc: 'Press a hardware/soft key. "enter"/"search" = submit (verified).',
     params: { key: E('Key to press.', ['enter', 'back', 'home', 'search', 'delete', 'escape']) },
     risk: 'low',
   },

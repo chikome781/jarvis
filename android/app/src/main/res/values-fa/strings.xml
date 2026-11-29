@@ -75,6 +75,8 @@
     <string name="sensitivity_note">کمتر = راحت‌تر بیدار می‌شود (و اشتباهی هم بیشتر). آموزش صدا یک آستانه‌ی شخصی زیر این تعیین می‌کند.</string>
     <string name="during_tasks">هنگام انجام کار</string>
     <string name="stop_listen">گوش دادن به «بسه / وایسا»</string>
+    <string name="continuous_listen">گفتگوی پیوسته</string>
+    <string name="continuous_listen_sub">بعد از هر جواب دوباره گوش می‌دهد (پیش‌فرض: خاموش؛ فقط یک فرمان و بعد استراحت)</string>
     <string name="stop_listen_sub">تا وقتی کار در حال انجام است میکروفون باز می‌ماند</string>
     <string name="setup_page">راه‌اندازی و دسترسی‌ها</string>
     <string name="setup_all_ok">همه چیز آماده است</string>

@@ -71,7 +71,7 @@ function sanitizeHistory(history) {
     .map((t) => ({ role: t.role, content: t.content.slice(0, 2000) }));
 }
 
-function buildUserMessage({ utterance, observation, history, mode }) {
+export function buildUserMessage({ utterance, observation, history, mode }) {
   const parts = [];
 
   if (history.length) {
@@ -88,6 +88,9 @@ function buildUserMessage({ utterance, observation, history, mode }) {
       parts.push(`Last action: ${observation.action || 'unknown'}`);
       parts.push(`Result: ${observation.ok === false ? 'FAILED' : 'OK'}`);
       if (observation.error) parts.push(`Error: ${observation.error}`);
+      if (observation.alert) parts.push(`ALERT ON SCREEN: ${String(observation.alert).slice(0, 300)} (an error dialog/toast is showing: the task is NOT done; deal with it, e.g. tap its OK, fix the input, or tell the user)`);
+      if (observation.fresh === true) parts.push('Screen: fresh (read by the phone AFTER the last action). Judge success only from it.');
+      else if (observation.fresh === false) parts.push('Screen: could NOT be read after the last action. Do not claim success; read_screen first.');
       if (observation.data) parts.push(`Data:\n${String(observation.data).slice(0, 12000)}`);
     } else {
       parts.push('No observation was returned.');
@@ -100,6 +103,7 @@ function buildUserMessage({ utterance, observation, history, mode }) {
     if (observation) {
       parts.push('');
       parts.push('## Context from the device');
+      if (observation.alert) parts.push(`ALERT ON SCREEN: ${String(observation.alert).slice(0, 300)}`);
       parts.push(String(observation.data || '').slice(0, 12000));
     }
   }
@@ -326,6 +330,7 @@ export async function handlePlan(req, res) {
     steps: plan.steps || (plan.step ? [plan.step] : []),
     needsUser: Boolean(plan.needs_user),
     done: Boolean(plan.done),
+    verifyPending: Boolean(plan.verify_pending),
     provider: providerName,
     model: result.model,
     usage: result.usage || {},
@@ -529,7 +534,12 @@ export async function handleConverse(req, res) {
         timeoutMs: Number(process.env.CONVERSE_FAST_TIMEOUT_MS || 3500),
       });
       const j = r.json;
-      if (j && typeof j === 'object' && (j.intent === 'task' ? j.task_goal : j.reply_text)) result = r;
+      if (j && typeof j === 'object' && (j.intent === 'task' ? j.task_goal : j.reply_text)) {
+        // The fast model sometimes invents names/numbers when rewriting a task
+        // («خجسته/عرفان», «علی احمدی»). For tasks the planner gets the user's own words.
+        if (j.intent === 'task') j.task_goal = utterance.trim();
+        result = r;
+      }
       else throw Object.assign(new Error('fast model gave an unusable answer'), { code: 'bad_json' });
     } catch (err) {
       log('warn', 'converse_fast_fallback', { requestId, provider: fastName, code: err.code || 'provider_error', ms: Date.now() - started });

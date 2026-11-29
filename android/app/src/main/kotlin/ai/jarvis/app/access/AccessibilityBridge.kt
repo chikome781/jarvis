@@ -55,8 +55,33 @@ class AccessibilityBridge : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
         if (pkg == packageName) return
+        // v3.3: toasts never appear in any window tree; remember them briefly
+        // so the next screen read can report "Message not sent" etc.
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+            event.className?.toString()?.contains("Toast") == true
+        ) {
+            val t = event.text?.joinToString(" ")?.trim()
+            if (!t.isNullOrEmpty()) { lastToast = t; lastToastAt = android.os.SystemClock.elapsedRealtime() }
+            return
+        }
+        // A dialog window opening: remember its text in case its window is not
+        // listed by getWindows() on this One UI build.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.className?.toString()?.contains("Dialog") == true
+        ) {
+            val t = event.text?.joinToString(" / ")?.trim()
+            if (!t.isNullOrEmpty()) { lastDialog = t; lastDialogAt = android.os.SystemClock.elapsedRealtime() }
+        }
         lastForeground.value = pkg
     }
+
+    @Volatile private var lastToast: String? = null
+    @Volatile private var lastToastAt = 0L
+    @Volatile private var lastDialog: String? = null
+    @Volatile private var lastDialogAt = 0L
+
+    private fun recentToast(): String? =
+        lastToast?.takeIf { android.os.SystemClock.elapsedRealtime() - lastToastAt < 4_000 }
 
     override fun onInterrupt() { /* nothing to interrupt */ }
 
@@ -78,69 +103,109 @@ class AccessibilityBridge : AccessibilityService() {
      * `flags` is a compact set: C=clickable, E=editable, S=scrollable,
      * K=checked, D=disabled.
      */
-    fun readScreen(maxNodes: Int = 120): String {
-        val root = rootInActiveWindow
-            ?: return "SCREEN_UNAVAILABLE: no active window (the app may be protected or the screen is off)"
-        val sb = StringBuilder()
-        val pkg = root.packageName?.toString() ?: "?"
-        sb.append("APP: ").append(pkg).append('\n')
+    fun readScreen(maxNodes: Int = 140): String = readScreenRendered(maxNodes).text
 
-        val counter = intArrayOf(0)
-        val screen = Rect()
-        root.getBoundsInScreen(screen)
-        sb.append("SCREEN: ").append(screen.width()).append('x').append(screen.height()).append('\n')
-
-        walk(root, sb, counter, maxNodes, 0)
-        if (counter[0] >= maxNodes) sb.append("... (truncated at $maxNodes elements)\n")
-        return sb.toString()
-    }
-
-    private fun walk(
-        node: AccessibilityNodeInfo?,
-        sb: StringBuilder,
-        counter: IntArray,
-        maxNodes: Int,
-        depth: Int,
-    ) {
-        if (node == null || counter[0] >= maxNodes || depth > 40) return
-
-        val visible = node.isVisibleToUser
-        val label = labelOf(node)
-        val interesting = visible && (
-            label != null ||
-                node.isClickable ||
-                node.isEditable ||
-                node.isScrollable ||
-                node.isCheckable
+    /**
+     * v3.3: the screen from EVERY window (getWindows(): the app, dialogs,
+     * system alerts, the keyboard), topmost first, plus a recent toast, with an
+     * ALERT line when an error dialog/toast/snackbar is visible. v3.2 read only
+     * rootInActiveWindow and never saw One UI's "Can't add recipient" dialog.
+     */
+    fun readScreenRendered(maxNodes: Int = 140): ai.jarvis.core.ScreenRenderer.Rendered {
+        val wins = snapshotWindows()
+        if (wins.none { it.root != null }) {
+            return ai.jarvis.core.ScreenRenderer.Rendered(
+                "SCREEN_UNAVAILABLE: no active window (the app may be protected or the screen is off)", null,
             )
-
-        if (interesting) {
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            // Skip zero-size and off-screen nodes: they are noise.
-            if (bounds.width() > 0 && bounds.height() > 0) {
-                sb.append('[').append(counter[0]).append("] ")
-                sb.append(roleOf(node)).append(' ')
-                if (label != null) sb.append('"').append(label.replace('\n', ' ').take(120)).append("\" ")
-                node.viewIdResourceName?.let { sb.append("id=").append(it.substringAfterLast('/')).append(' ') }
-                sb.append("bounds=[").append(bounds.left).append(',').append(bounds.top)
-                    .append("][").append(bounds.right).append(',').append(bounds.bottom).append("] ")
-                val flags = buildString {
-                    if (node.isClickable) append('C')
-                    if (node.isEditable) append('E')
-                    if (node.isScrollable) append('S')
-                    if (node.isCheckable && node.isChecked) append('K')
-                    if (!node.isEnabled) append('D')
-                }
-                if (flags.isNotEmpty()) sb.append(flags)
-                sb.append('\n')
-                counter[0]++
+        }
+        val (w, h) = screenSize()
+        val r = ai.jarvis.core.ScreenRenderer.render(wins, w, h, ownPackage = packageName, toast = recentToast(), maxNodes = maxNodes)
+        if (r.alert == null) {
+            val d = lastDialog?.takeIf { android.os.SystemClock.elapsedRealtime() - lastDialogAt < 3_000 }
+            if (d != null && wins.none { win -> win.root?.let { root -> var hit = false; root.walk { n -> if (n.label != null && d.contains(n.label!!)) hit = true }; hit } == true && win.layer > 0 }) {
+                return ai.jarvis.core.ScreenRenderer.Rendered("ALERT: \"$d\"\n" + r.text, d)
             }
         }
+        return r
+    }
 
-        for (i in 0 until node.childCount) {
-            walk(node.getChild(i), sb, counter, maxNodes, depth + 1)
+    /** All windows as plain data. Falls back to the active window when getWindows() is empty. */
+    fun snapshotWindows(): List<ai.jarvis.core.UiWindow> {
+        val out = mutableListOf<ai.jarvis.core.UiWindow>()
+        val list = runCatching { windows }.getOrNull().orEmpty()
+        for (win in list) {
+            val root = runCatching { win.root }.getOrNull()
+            val b = Rect(); win.getBoundsInScreen(b)
+            out += ai.jarvis.core.UiWindow(
+                type = windowType(win.type),
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) win.title?.toString() else null,
+                pkg = root?.packageName?.toString(),
+                active = win.isActive, focused = win.isFocused, layer = win.layer,
+                l = b.left, t = b.top, r = b.right, b = b.bottom,
+                root = root?.let { toUiNode(it, 0, intArrayOf(0)) },
+            )
         }
+        if (out.none { it.root != null }) {
+            val root = rootInActiveWindow ?: return out
+            val b = Rect(); root.getBoundsInScreen(b)
+            out += ai.jarvis.core.UiWindow(pkg = root.packageName?.toString(), active = true, l = b.left, t = b.top, r = b.right, b = b.bottom,
+                root = toUiNode(root, 0, intArrayOf(0)))
+        }
+        return out
+    }
+
+    private fun windowType(t: Int): String = when (t) {
+        android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION -> "APPLICATION"
+        android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "INPUT_METHOD"
+        android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM -> "SYSTEM"
+        android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "ACCESSIBILITY_OVERLAY"
+        else -> "OTHER"
+    }
+
+    fun toUiNode(n: AccessibilityNodeInfo, depth: Int, budget: IntArray): ai.jarvis.core.UiNode {
+        budget[0]++
+        val b = Rect(); n.getBoundsInScreen(b)
+        val kids = if (depth > 40 || budget[0] > 600) emptyList() else
+            (0 until n.childCount).mapNotNull { i -> n.getChild(i)?.let { toUiNode(it, depth + 1, budget) } }
+        return ai.jarvis.core.UiNode(
+            text = n.text?.toString(), desc = n.contentDescription?.toString(),
+            hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.hintText?.toString() else null,
+            resId = n.viewIdResourceName, className = n.className?.toString(),
+            clickable = n.isClickable, editable = n.isEditable, scrollable = n.isScrollable,
+            checkable = n.isCheckable, checked = n.isChecked, enabled = n.isEnabled, visible = n.isVisibleToUser,
+            l = b.left, t = b.top, r = b.right, b = b.bottom, children = kids,
+        )
+    }
+
+    /** Roots of all windows, topmost first (dialogs before the app under them). Keyboard excluded. */
+    fun windowRoots(includeIme: Boolean = false): List<AccessibilityNodeInfo> {
+        val list = runCatching { windows }.getOrNull().orEmpty()
+            .filter { includeIme || it.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .sortedByDescending { it.layer }
+            .mapNotNull { w -> runCatching { w.root }.getOrNull()?.takeIf { it.packageName?.toString() != packageName } }
+        return list.ifEmpty { listOfNotNull(rootInActiveWindow) }
+    }
+
+    /** The keyboard window's root, when a keyboard is showing. */
+    fun imeRoot(): AccessibilityNodeInfo? = runCatching { windows }.getOrNull().orEmpty()
+        .firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        ?.let { runCatching { it.root }.getOrNull() }
+
+    /** Every node of [root] with its plain-data copy (no children), depth-first. */
+    fun flatten(root: AccessibilityNodeInfo?, out: MutableList<Pair<AccessibilityNodeInfo, ai.jarvis.core.UiNode>> = mutableListOf(), depth: Int = 0): MutableList<Pair<AccessibilityNodeInfo, ai.jarvis.core.UiNode>> {
+        if (root == null || depth > 40 || out.size > 600) return out
+        if (root.isVisibleToUser) {
+            val b = Rect(); root.getBoundsInScreen(b)
+            out += root to ai.jarvis.core.UiNode(
+                text = root.text?.toString(), desc = root.contentDescription?.toString(),
+                hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) root.hintText?.toString() else null,
+                resId = root.viewIdResourceName, className = root.className?.toString(),
+                clickable = root.isClickable, editable = root.isEditable, enabled = root.isEnabled,
+                l = b.left, t = b.top, r = b.right, b = b.bottom,
+            )
+        }
+        for (i in 0 until root.childCount) flatten(root.getChild(i), out, depth + 1)
+        return out
     }
 
     private fun labelOf(node: AccessibilityNodeInfo): String? {
@@ -163,12 +228,29 @@ class AccessibilityBridge : AccessibilityService() {
 
     // ----------------------------------------------------------------- hands
 
-    /** Finds the first node whose label matches, case-insensitively. */
+    /**
+     * v3.3: finds a node by its label in ALL windows, topmost first, so a
+     * dialog's «OK» / «تأیید» is found even when the dialog is not the active
+     * window. Exact matches beat prefix beats contains; Persian letter variants
+     * (ي/ی، أ/ا) and OK/تأیید synonyms are folded (LabelMatch).
+     */
     fun findByText(text: String, index: Int = 0): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
-        val matches = mutableListOf<AccessibilityNodeInfo>()
-        collectMatches(root, text, matches, 0)
-        return matches.getOrNull(index)
+        val roots = windowRoots()
+        for (needle in ai.jarvis.core.LabelMatch.alternatives(text)) {
+            val scored = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+            roots.forEachIndexed { wi, root ->
+                val matches = mutableListOf<AccessibilityNodeInfo>()
+                collectMatches(root, needle, matches, 0)
+                matches.forEach { n ->
+                    val sc = ai.jarvis.core.LabelMatch.score(labelOf(n), needle)
+                    // topmost window first, then match quality
+                    scored += (sc * 10 - wi) to n
+                }
+            }
+            val ordered = scored.sortedByDescending { it.first }.map { it.second }
+            ordered.getOrNull(index)?.let { return it }
+        }
+        return null
     }
 
     private fun collectMatches(
@@ -179,7 +261,7 @@ class AccessibilityBridge : AccessibilityService() {
     ) {
         if (node == null || depth > 40 || out.size > 50) return
         val label = labelOf(node)
-        if (label != null && label.contains(needle, ignoreCase = true) && node.isVisibleToUser) {
+        if (label != null && node.isVisibleToUser && ai.jarvis.core.LabelMatch.score(label, needle) > 0) {
             out += node
         }
         for (i in 0 until node.childCount) collectMatches(node.getChild(i), needle, out, depth + 1)
@@ -320,7 +402,8 @@ class AccessibilityBridge : AccessibilityService() {
      * scroll had no visible effect.
      */
     fun screenSignature(): Long {
-        val root = rootInActiveWindow ?: return 0L
+        val roots = windowRoots(includeIme = false)
+        if (roots.isEmpty()) return 0L
         var hash = 1125899906842597L
         val count = intArrayOf(0)
         fun mix(v: Int) { hash = 31 * hash + v }
@@ -337,8 +420,10 @@ class AccessibilityBridge : AccessibilityService() {
             }
             for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
         }
-        mix((root.packageName?.toString() ?: "").hashCode())
-        visit(root, 0)
+        for (root in roots) {
+            mix((root.packageName?.toString() ?: "").hashCode())
+            visit(root, 0)
+        }
         return hash
     }
 

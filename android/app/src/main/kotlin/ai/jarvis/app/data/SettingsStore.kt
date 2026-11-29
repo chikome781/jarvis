@@ -33,6 +33,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val SPEAK_REPLIES = booleanPreferencesKey("speak_replies")
         val CONFIRM_RISKY = booleanPreferencesKey("confirm_risky")
         val AUTO_LISTEN = booleanPreferencesKey("auto_listen")
+        val MIGRATED_33 = booleanPreferencesKey("migrated_33")
         val MAX_ITERATIONS = intPreferencesKey("max_iterations")
         val WAKE_WORD = booleanPreferencesKey("wake_word")
         val ONBOARDED = booleanPreferencesKey("onboarded")
@@ -94,6 +95,16 @@ class SettingsStore(private val context: Context) : SettingsProvider {
             if (prefs[Keys.MIGRATED_31] != true) {
                 prefs[Keys.WAKE_WORD] = false
                 prefs[Keys.MIGRATED_31] = true
+            }
+            // v3.3: one command per mic tap / wake word is the default again;
+            // continuous conversation is opt-in. Older chains of 20 s re-listening
+            // ended here; a stale auto_listen value is reset once. Chains need
+            // room: an old small step budget is raised to the new floor once.
+            if (prefs[Keys.MIGRATED_33] != true) {
+                prefs[Keys.AUTO_LISTEN] = false
+                val it0 = prefs[Keys.MAX_ITERATIONS]
+                if (it0 != null && it0 < 40) prefs[Keys.MAX_ITERATIONS] = 40
+                prefs[Keys.MIGRATED_33] = true
             }
         }
     }

@@ -20,7 +20,7 @@ class GuardTest {
         val serverActions = listOf(
             "open_app", "open_url", "open_profile", "list_apps", "back", "home", "recents",
             "read_screen", "screenshot", "tap_text", "tap_xy", "long_press_text", "scroll",
-            "swipe", "type_text", "press_key", "wait",
+            "swipe", "type_text", "press_key", "submit", "clear_text", "wait",
             "get_device_state", "get_battery", "set_setting", "set_ringtone", "toggle",
             "set_alarm", "set_timer", "add_calendar_event", "copy_to_clipboard", "share_text",
             "open_settings_page",

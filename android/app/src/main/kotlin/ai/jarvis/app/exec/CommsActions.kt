@@ -146,7 +146,8 @@ class CommsActions(private val context: Context) {
 
     /** Resolves a contact name to a phone number, or passes a number through. */
     fun resolveNumber(contact: String): String? {
-        val trimmed = contact.trim()
+        // v3.3: «۰۹۳۷۳۱۱۷۸۸۸» (Persian digits) is a number too; [0-9] only matches ASCII.
+        val trimmed = ai.jarvis.core.Digits.toAscii(contact.trim())
         if (trimmed.matches(Regex("^[+]?[0-9\\s-]{3,}$"))) {
             return trimmed.replace(" ", "").replace("-", "")
         }

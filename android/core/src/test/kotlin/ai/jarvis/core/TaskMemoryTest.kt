@@ -26,6 +26,7 @@ class TaskMemoryTest {
     private class Dev(val fn: (Step) -> StepOutcome) : Device {
         val executed = mutableListOf<Step>()
         override suspend fun execute(step: Step): StepOutcome { executed += step; return fn(step) }
+        override suspend fun observe(): StepOutcome = StepOutcome(Step("read_screen"), true, data = "APP: x")
         override suspend fun deviceState(): JsonObject = JsonObject(emptyMap())
         override fun needsConfirmation(step: Step) = false
         override suspend fun confirm(step: Step) = true

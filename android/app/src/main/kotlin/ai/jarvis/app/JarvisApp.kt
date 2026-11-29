@@ -26,11 +26,26 @@ class JarvisApp : Application() {
     lateinit var bridge: BridgeClient
         private set
 
+    /** v3.3: the one persistent conversation store (chat screen + voice service). */
+    lateinit var chat: ai.jarvis.core.ChatLog
+        private set
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         settings = SettingsStore(this)
         bridge = BridgeClient(settings)
+        val file = java.io.File(filesDir, "chat_log.json")
+        chat = ai.jarvis.core.ChatLog(object : ai.jarvis.core.ChatStorage {
+            override fun load(): String? = runCatching { if (file.exists()) file.readText() else null }.getOrNull()
+            override fun save(json: String) {
+                // atomic: write a temp file, then rename
+                val tmp = java.io.File(filesDir, "chat_log.json.tmp")
+                tmp.writeText(json)
+                if (!tmp.renameTo(file)) { file.writeText(json); tmp.delete() }
+            }
+        })
+        ai.jarvis.app.conversation.VoiceSession.attach(chat)
         appScope.launch { settings.ensureDefaults() }
     }
 

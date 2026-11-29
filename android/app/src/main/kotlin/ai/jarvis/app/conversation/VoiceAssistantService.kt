@@ -31,7 +31,6 @@ import ai.jarvis.app.voice.Speaker
 import ai.jarvis.app.voice.WakeWordEngine
 import ai.jarvis.core.voice.WakeProfile
 import ai.jarvis.core.AgentLoop
-import ai.jarvis.core.ConversationHistory
 import ai.jarvis.core.ConverseRequest
 import ai.jarvis.core.ConverseResponse
 import ai.jarvis.core.Device
@@ -97,7 +96,17 @@ class VoiceAssistantService : Service() {
     private var taskJob: Job? = null
     private var stopWatcher: Job? = null
     @Volatile private var stopRequestedByVoice = false
-    private val history = ConversationHistory()
+    /** v3.3: mic opens only after Jarvis stopped talking and the speaker tail settled. */
+    private val gate = ai.jarvis.core.voice.ListenGate(settleMs = 220L)
+
+    /** v3.3: voice turns go to the same persistent store as the in-app chat. */
+    private fun remember(role: String, content: String) = VoiceSession.remember(role, content)
+
+    private suspend fun awaitMic() {
+        val w = gate.waitMs(SystemClock.elapsedRealtime())
+        if (w in 1..5_000) delay(w)
+        gate.onMicOpen(SystemClock.elapsedRealtime())
+    }
     private var foreground = false
     private var wakeLock: PowerManager.WakeLock? = null
     /** Language of the user's last utterance ("fa"/"en"/"mixed"), for local phrases. */
@@ -240,7 +249,7 @@ class VoiceAssistantService : Service() {
             } finally {
                 speaker.stop()
                 stopWatcher?.cancel()
-                history.clear()
+                gate.reset()
                 releaseWakeLock()
                 conversationJob = null
                 // Back to waiting for "Hey Jarvis" (or off).
@@ -258,18 +267,26 @@ class VoiceAssistantService : Service() {
         val greeting = "بله ${snap.userName}!"
         VoiceSession.set(VoiceSession.Phase.GREETING, greeting)
         VoiceSession.add(false, greeting)
-        if (snap.userName == "عرفان") speaker.playRaw(R.raw.greeting_fa)
-        else speak(greeting, snap, show = false)
+        if (snap.userName == "عرفان") {
+            gate.onSpeakStart()
+            try { speaker.playRaw(R.raw.greeting_fa) } finally { gate.onSpeakEnd(SystemClock.elapsedRealtime()) }
+        } else speak(greeting, snap, show = false)
 
         // 2. Listen / think / answer / act, until goodbye or ~20 s of silence.
+        // v3.3: one command per mic tap / wake word (old v3.0 behaviour); the
+        // mic re-opens only when Jarvis asked a question, or with the opt-in
+        // "continuous conversation" setting (v3.1/3.2 always re-listened).
+        val continuous = snap.autoListen
         var lastActivity = SystemClock.elapsedRealtime()
         var errors = 0
+        var unheard = 0
         var useAndroid = snap.sttEngine == "android"
         while (coroutineContext.isActive) {
+            awaitMic()
             VoiceSession.set(VoiceSession.Phase.LISTENING)
             if (useAndroid) {
                 when (val r = listener.listenOnce(snap.locale, onPartial = { VoiceSession.set(VoiceSession.Phase.LISTENING, it) })) {
-                    is Listener.Result.Silence -> if (SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
+                    is Listener.Result.Silence -> if (!continuous || SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
                     is Listener.Result.Error -> {
                         errors++
                         if (r.code == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY && errors < 4) { delay(400); continue }
@@ -290,7 +307,7 @@ class VoiceAssistantService : Service() {
             val rec = AudioCapture.recordUtterance(startTimeoutMs = 7_000, endSilenceMs = 900, maxMs = 25_000)
             when (rec) {
                 is AudioCapture.Result.NoSpeech -> {
-                    if (SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
+                    if (!continuous || SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
                 }
                 is AudioCapture.Result.Error -> {
                     // Microphone busy / failed: try the system recognizer instead.
@@ -302,7 +319,7 @@ class VoiceAssistantService : Service() {
                 is AudioCapture.Result.Audio -> {
                     VoiceSession.set(VoiceSession.Phase.THINKING)
                     val resp: ConverseResponse = try {
-                        app.bridge.converseAudio(rec.wav, history.recent(12), snap.locale, snap.userName)
+                        app.bridge.converseAudio(rec.wav, VoiceSession.recentTurns(12), snap.locale, snap.userName)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -314,10 +331,17 @@ class VoiceAssistantService : Service() {
                     errors = 0
                     val heard = resp.transcript.orEmpty().trim()
                     if (resp.empty || heard.isEmpty()) {
-                        // Noise only: keep listening quietly.
-                        if (SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
+                        // v3.3: the phone heard speech but the server found none
+                        // (quiet A15 mic): say so once instead of silently
+                        // waiting, which felt like "it didn't hear me".
+                        if (rec.speechMs >= 400 && unheard++ < 1) {
+                            speak(t("ببخشید، نشنیدم. یه بار دیگه بگو.", "Sorry, I didn't catch that. Say it again?"), snap)
+                            continue
+                        }
+                        if (!continuous || SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
                         continue
                     }
+                    unheard = 0
                     resp.lang?.takeIf { it.isNotBlank() }?.let { lastLang = it }
                     VoiceSession.add(true, heard)
                     lastActivity = SystemClock.elapsedRealtime()
@@ -348,27 +372,31 @@ class VoiceAssistantService : Service() {
         }
         VoiceSession.set(VoiceSession.Phase.THINKING)
         val resp: ConverseResponse = try {
-            app.bridge.converse(ConverseRequest(text, history.recent(12), snap.locale, snap.userName))
+            app.bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(12), snap.locale, snap.userName))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             speak(e.message ?: "ارتباط با سرور برقرار نشد.", snap)
-            return true
+            return snap.autoListen
         }
         return handleResponse(text, resp, snap)
     }
 
-    /** One answered turn. Returns false when the conversation should end. */
+    /**
+     * One answered turn. Returns true only when the mic should open again:
+     * Jarvis asked a question, the task waits for an answer, or continuous
+     * conversation is on (v3.3 TurnPolicy).
+     */
     private suspend fun handleResponse(userText: String, resp: ConverseResponse, snap: SettingsStore.Snapshot): Boolean {
-        history.add("user", userText)
+        remember("user", userText)
         if (resp.endConversation) {
             speak(resp.replyText, snap)
             return false
         }
         if (!resp.isTask) {
-            history.add("assistant", resp.replyText)
+            remember("assistant", resp.replyText)
             speak(resp.replyText, snap)
-            return true
+            return ai.jarvis.core.voice.TurnPolicy.keepListening(snap.autoListen, resp.replyText)
         }
 
         // A phone task: short acknowledgement, then act visibly.
@@ -378,11 +406,13 @@ class VoiceAssistantService : Service() {
         val spoken = describeResult(result, snap)
         // v3.2: the reply plus a compact note of the steps (also when the user
         // stopped it), so the next /api/converse call knows what happened.
-        history.add("assistant", spoken + "\n" + run.note)
+        remember("assistant", spoken + "\n" + run.note)
         speak(spoken, snap)
         // pause_for_user (OTP / final pay): the screen is the user's now; a
         // listening mic would only get in the way.
-        return !(result?.pausedForUser ?: false)
+        if (result?.pausedForUser == true) return false
+        val waiting = result?.reason == StopReason.NEEDS_USER
+        return ai.jarvis.core.voice.TurnPolicy.keepListening(snap.autoListen, spoken, waitingForUser = waiting)
     }
 
     /** A local phrase in the language the user is speaking. */
@@ -442,7 +472,7 @@ class VoiceAssistantService : Service() {
         }
 
         val loop = AgentLoop(planner = app.bridge, device = device, ui = ui, maxIterations = snap.maxIterations)
-        val work = async { loop.run(goal, history.recent(12), snap.locale) }
+        val work = async { loop.run(goal, VoiceSession.recentTurns(12), snap.locale) }
         taskJob = work
         if (snap.stopListen) startStopWatcher(snap)
         val result = try {
@@ -542,7 +572,8 @@ class VoiceAssistantService : Service() {
         if (text.isBlank()) return
         if (show) VoiceSession.add(false, text)
         VoiceSession.set(VoiceSession.Phase.SPEAKING, text)
-        speaker.speak(text, snap)
+        gate.onSpeakStart()
+        try { speaker.speak(text, snap) } finally { gate.onSpeakEnd(SystemClock.elapsedRealtime()) }
     }
 
     // ----------------------------------------------------------- foreground/notif

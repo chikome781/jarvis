@@ -71,6 +71,8 @@ class Executor(
                 )
                 "type_text" -> screen.type(step.requireStr("text"), step.bool("submit") == true)
                 "press_key" -> screen.pressKey(step.requireStr("key"))
+                "submit" -> screen.submit()
+                "clear_text" -> screen.clearText()
                 "wait" -> {
                     delay((step.int("ms") ?: 500).toLong())
                     StepOutcome(step, true, data = "waited")

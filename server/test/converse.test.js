@@ -240,9 +240,11 @@ test('a truncated (MAX_TOKENS) task answer is salvaged without a second call', a
   assert.equal(n, 1);
 });
 
-test('tidyGoal keeps one short instruction', async () => {
+test('tidyGoal drops a trailing ramble but keeps chains (v3.3)', async () => {
   const { tidyGoal } = await import('../lib/converse.js');
   assert.equal(tidyGoal('آلارم ساعت ۷ را تنظیم کن. و بعد هم...'), 'آلارم ساعت ۷ را تنظیم کن.');
   assert.equal(tidyGoal('زنگ ۷ صبح Note: 2026-11-29 alarm'), 'زنگ ۷ صبح');
-  assert.equal(tidyGoal(Array(50).fill('و').join(' ')).split(' ').length, 30);
+  // v3.3: the cap is wide enough for a chained request (was 30 words, which cut chains).
+  assert.equal(tidyGoal(Array(300).fill('کلمه').join(' ')).split(' ').length, 160);
+  assert.equal(tidyGoal('اینستاگرام رو باز کن. عرفان رو جستجو کن. بهش پیام بده سلام.'), 'اینستاگرام رو باز کن. عرفان رو جستجو کن. بهش پیام بده سلام.');
 });

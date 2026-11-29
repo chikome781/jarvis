@@ -91,7 +91,10 @@ class SessionFlowTest {
         val result = loop.run("اینستاگرام را باز کن و پیام‌هایم را ببین")
 
         assertEquals(StopReason.DONE, result.reason)
-        assertEquals(listOf("open_app", "read_screen", "tap_text"), device.ran)
+        // v3.3: after each state-changing step (open_app, tap_text) the loop
+        // reads the screen itself; the tap's done=true is verified by one more call.
+        assertEquals(listOf("open_app", "read_screen", "read_screen", "tap_text", "read_screen"), device.ran)
+        assertTrue(planner.requests[1].observation?.fresh == true)
         // The model actually saw the screen before tapping.
         val third = planner.requests[2]
         assertTrue(third.observation?.data?.contains("Messages") == true)

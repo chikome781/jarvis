@@ -111,7 +111,11 @@ test('a two turn session works end to end through the real handler', async () =>
   assert.equal(res2.statusCode, 200, `second call failed: ${res2.body}`);
   const plan2 = res2.json();
   assert.equal(plan2.steps[0].action, 'tap_text');
-  assert.equal(plan2.done, true);
+  // v3.3: done=true together with a tap is not believed: the tap runs, then a
+  // fresh read_screen, and the model decides again with that screen.
+  assert.equal(plan2.done, false);
+  assert.equal(plan2.steps.at(-1).action, 'read_screen');
+  assert.equal(plan2.verifyPending, true);
 
   // The continuation prompt actually contained the observation.
   const secondUserText = received[1].contents[0].parts[0].text;
