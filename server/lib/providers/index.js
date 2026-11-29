@@ -13,11 +13,13 @@
 import { geminiProvider } from './gemini.js';
 import { openaiProvider } from './openai.js';
 import { openrouterProvider } from './openrouter.js';
+import { nvidiaProvider } from './nvidia.js';
 
 const REGISTRY = {
   gemini: geminiProvider,
   openai: openaiProvider,
   openrouter: openrouterProvider,
+  nvidia: nvidiaProvider,
 };
 
 export const PROVIDER_NAMES = Object.keys(REGISTRY);
@@ -38,6 +40,7 @@ export function keyEnvFor(name) {
   switch (String(name).toLowerCase()) {
     case 'openai': return 'OPENAI_API_KEY';
     case 'openrouter': return 'OPENROUTER_API_KEY';
+    case 'nvidia': return 'NVIDIA_API_KEY';
     default: return 'GEMINI_API_KEY';
   }
 }

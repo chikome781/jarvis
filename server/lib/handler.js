@@ -233,6 +233,12 @@ export async function handlePlan(req, res) {
   let provider;
   // v3.2: screen tasks can use a stronger model than chat (PLAN_PROVIDER /
   // PLAN_MODEL), unless the app sent its own key.
+  // v3.2 adaptive thinking: the first step of a task, and any step right after a
+  // failure, goes to the strong model (PLAN_*); routine follow-up steps (tap,
+  // scroll, type) go to the fast model (STEP_*), which falls back to the strong one.
+  const lastTurn = history.length ? String(history[history.length - 1].content || '') : '';
+  const needsThinking = iteration === 0 || /FAILED|no effect|error/i.test(lastTurn);
+  const useFastStep = !sel.apiKey && !needsThinking && process.env.STEP_PROVIDER;
   const planOverride = !sel.apiKey && process.env.PLAN_PROVIDER ? process.env.PLAN_PROVIDER : null;
   const planModel = planOverride ? (process.env.PLAN_MODEL || null) : sel.model;
   try {
@@ -250,7 +256,20 @@ export async function handlePlan(req, res) {
   const schema = mode === 'step' ? stepSchema() : planSchema();
 
   let result;
-  try {
+  if (useFastStep) {
+    try {
+      result = await getProvider(process.env.STEP_PROVIDER).generatePlan({
+        system, user, schema: null, image, apiKey: null, model: process.env.STEP_MODEL || null,
+        temperature: 0.2, maxOutputTokens: 1500,
+        timeoutMs: Number(process.env.STEP_FAST_TIMEOUT_MS || 4000),
+      });
+      if (!result?.json || typeof result.json !== 'object') throw Object.assign(new Error('unusable'), { code: 'bad_json' });
+    } catch (err) {
+      log('warn', 'step_fast_fallback', { requestId, code: err.code || 'provider_error' });
+      result = null;
+    }
+  }
+  if (!result) try {
     result = await provider.generatePlan({
       system,
       user,
@@ -344,8 +363,16 @@ export async function handleHealth(req, res) {
     version: '3.1.0',
     endpoints: ['/api/plan', '/api/converse', '/api/stt', '/api/tts', '/api/health'],
     tts_models: ttsModels(),
-    provider: providerName,
-    model: sel.model || process.env[`${providerName.toUpperCase()}_MODEL`] || null,
+    provider: !sel.apiKey && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : providerName,
+    model: !sel.apiKey && process.env.CONVERSE_PROVIDER
+      ? (process.env.CONVERSE_MODEL || 'nemotron-3-nano-omni-30b-a3b-reasoning')
+      : (sel.model || process.env[`${providerName.toUpperCase()}_MODEL`] || null),
+    routing: !sel.apiKey ? {
+      chat: process.env.CONVERSE_PROVIDER || providerName,
+      voice: 'gemini (kaggle)',
+      task_first_step: process.env.PLAN_MODEL || providerName,
+      task_routine_steps: process.env.STEP_PROVIDER || process.env.PLAN_MODEL || providerName,
+    } : undefined,
     key_configured: Boolean(sel.apiKey) || isConfigured(providerName),
     key_source: sel.apiKey ? 'app' : (isConfigured(providerName) ? 'server' : 'none'),
     token_required: true,
@@ -489,6 +516,25 @@ export async function handleConverse(req, res) {
   }
 
   let result;
+  // v3.2: a fast text model for spoken turns (CONVERSE_PROVIDER), with the
+  // default provider as the safety net when it is slow or fails.
+  const fastName = !sel.apiKey && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : null;
+  if (fastName) {
+    try {
+      const r = await getProvider(fastName).generatePlan({
+        system: conversePrompt({ locale, userName }),
+        user: buildConverseUser({ utterance, history }),
+        schema: null, apiKey: null, model: process.env.CONVERSE_MODEL || null,
+        temperature: 0.4, maxOutputTokens: 600,
+        timeoutMs: Number(process.env.CONVERSE_FAST_TIMEOUT_MS || 3500),
+      });
+      const j = r.json;
+      if (j && typeof j === 'object' && (j.intent === 'task' ? j.task_goal : j.reply_text)) result = r;
+      else throw Object.assign(new Error('fast model gave an unusable answer'), { code: 'bad_json' });
+    } catch (err) {
+      log('warn', 'converse_fast_fallback', { requestId, provider: fastName, code: err.code || 'provider_error', ms: Date.now() - started });
+    }
+  }
   const callModel = (timeoutMs) => getProvider(sel.providerName).generatePlan({
       system: conversePrompt({ locale, userName }),
       user: buildConverseUser({ utterance, history }),
@@ -504,7 +550,7 @@ export async function handleConverse(req, res) {
   // A spoken turn must feel instant: a short first attempt, then one retry.
   // (gemini-3.1-flash-lite occasionally stalls for 20 s+ or returns broken JSON.)
   const firstMs = Number(process.env.CONVERSE_TIMEOUT_MS || 9000);
-  try {
+  if (!result) try {
     try {
       result = await callModel(firstMs);
     } catch (err) {
@@ -528,7 +574,7 @@ export async function handleConverse(req, res) {
   }
   const out = validateConverse(result.json, utterance);
   log('info', 'converse_ok', { requestId, intent: out.intent, end: out.end_conversation, model: result.model, ms: Date.now() - started });
-  json(res, 200, { requestId, mode: 'converse', ...out, provider: sel.providerName, model: result.model, usage: result.usage || {} }, headers);
+  json(res, 200, { requestId, mode: 'converse', ...out, provider: result.model && fastName && result.model === (process.env.CONVERSE_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning') ? fastName : sel.providerName, model: result.model, usage: result.usage || {} }, headers);
 }
 
 /**
