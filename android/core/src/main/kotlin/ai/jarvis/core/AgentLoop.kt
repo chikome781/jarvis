@@ -476,7 +476,7 @@ class AgentLoop(
         val comma = d.indexOf(",", i)
         if (comma <= 0) return d to null
         val end = d.indexOfFirst(comma + 1) { it.isWhitespace() }
-        val img = d.substring(comma + 1, end).takeIf { it.length > 100 } ?: return d to null
+        val img = d.substring(comma + 1, end).takeIf { it.isNotEmpty() } ?: return d to null
         val clean = (d.substring(0, i) + "[screenshot of the current screen attached as image]" + d.substring(end)).trim()
         return clean to img
     }

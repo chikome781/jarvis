@@ -19,11 +19,11 @@ class GuardTest {
         // drifted and the app would silently ignore a real action.
         val serverActions = listOf(
             "open_app", "open_url", "open_profile", "list_apps", "back", "home", "recents",
-            "read_screen", "screenshot", "tap_text", "tap_xy", "long_press_text", "scroll",
+            "read_screen", "screenshot", "tap_text", "tap_xy", "long_press_text", "long_press_xy", "scroll",
             "swipe", "type_text", "press_key", "submit", "clear_text", "wait",
             "get_device_state", "get_battery", "set_setting", "set_ringtone", "toggle",
             "set_alarm", "set_timer", "add_calendar_event", "copy_to_clipboard", "share_text",
-            "open_settings_page",
+            "open_settings_page", "open_notifications", "open_quick_settings",
             "call", "send_sms", "send_whatsapp", "whatsapp_call", "send_email", "open_contact",
             "media_control", "record_audio", "download_file", "download_audio", "install_apk",
             "list_files", "move_file", "copy_file", "rename_file", "delete_file", "create_folder",
