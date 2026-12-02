@@ -1,22 +1,30 @@
 package ai.jarvis.app.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
+import ai.jarvis.app.R
 import ai.jarvis.app.conversation.VoiceSession.Phase
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class JarvisAvatarView @JvmOverloads constructor(
     context: Context,
@@ -32,43 +40,54 @@ class JarvisAvatarView @JvmOverloads constructor(
     private var smoothListen: Float = 0f
     private var smoothSpeech: Float = 0f
     private var mouthOpen: Float = 0f
-    private var mouthWidth: Float = 1f
-    private var nextBlinkAt: Float = 2.6f
-    private var blinkTimer: Float = -1f
-    private var blinkClose: Float = 0f
     private var attached: Boolean = false
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val headFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val headGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
-    private val headRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
-    private val circuitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val eyeSocketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val irisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val pupilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.rgb(3, 12, 24) }
-    private val catchlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(235, 235, 252, 255) }
-    private val browPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val nosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val mouthCavityPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val teethPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val lipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private var holoBitmap: Bitmap? = null
+    private var bitmapRect: RectF = RectF()
+    private var vignettePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var ringPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private var scanlinePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var flarePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var mouthWavePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private var auraPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var vignettePath: Path = Path()
+    private var mouthRect: RectF = RectF()
 
-    private val headPath = Path()
-    private val neckPath = Path()
-    private val mouthPath = Path()
-    private val lipUpperPath = Path()
-    private val lipLowerPath = Path()
-    private val eyePathL = Path()
-    private val eyePathR = Path()
-    private val circuitPath = Path()
-    private val rect = RectF()
+    private var cachedWidth = -1
+    private var cachedHeight = -1
 
-    private var cachedR = -1f
-    private var cachedCx = 0f
-    private var cachedCy = 0f
+    private val eyeCenterYRatio = 0.38f
+    private val mouthCenterYRatio = 0.68f
+    private val headWidthRatio = 0.72f
+    private val headHeightRatio = 0.88f
+
+    init {
+        loadHoloBitmap()
+        initPaints()
+    }
+
+    private fun loadHoloBitmap() {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inMutable = false
+        }
+        holoBitmap = BitmapFactory.decodeResource(resources, R.drawable.jarvis_holo_head, opts)
+    }
+
+    private fun initPaints() {
+        scanlinePaint.shader = RadialGradient(0f, 0f, 1f,
+            intArrayOf(Color.argb(35, 80, 240, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+
+        flarePaint.style = Paint.Style.FILL
+        flarePaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+
+        mouthWavePaint.strokeWidth = 2.5f
+        mouthWavePaint.color = Color.argb(255, 80, 255, 255)
+
+        auraPaint.style = Paint.Style.FILL
+        auraPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    }
 
     fun updateState(phase: Phase, listenLevel: Float, speechLevel: Float) {
         this.phase = phase
@@ -86,6 +105,7 @@ class JarvisAvatarView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         attached = false
         super.onDetachedFromWindow()
+        holoBitmap = null
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -102,375 +122,267 @@ class JarvisAvatarView @JvmOverloads constructor(
 
         val speakingActive = phase == Phase.SPEAKING || phase == Phase.GREETING || smoothSpeech > 0.05f
         val targetOpen = if (speakingActive) {
-            val syll = 0.72f + 0.28f * sin(elapsed * 18.5f)
-            (smoothSpeech * syll * 1.15f).coerceIn(0f, 1f)
+            val syll = 0.65f + 0.35f * sin(elapsed * 16.0f)
+            (smoothSpeech * syll * 1.2f).coerceIn(0f, 1f)
         } else 0f
         mouthOpen += (targetOpen - mouthOpen) * kFast
-
-        val targetWidth = if (speakingActive) {
-            0.82f + 0.30f * sin(elapsed * 9.3f + 0.8f)
-        } else 1.0f
-        mouthWidth += (targetWidth - mouthWidth) * kMed
-
-        if (blinkTimer >= 0f) {
-            blinkTimer += dt
-            val dur = 0.16f
-            if (blinkTimer >= dur) {
-                blinkTimer = -1f
-                blinkClose = 0f
-                nextBlinkAt = elapsed + 2.6f + ((now % 2200L) / 1000f)
-            } else {
-                val p = blinkTimer / dur
-                blinkClose = sin(p * Math.PI).toFloat()
-            }
-        } else if (elapsed >= nextBlinkAt) {
-            blinkTimer = 0f
-        }
 
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 2f || h <= 2f) return
 
-        bgPaint.color = Color.BLACK
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
+        if (w != cachedWidth.toFloat() || h != cachedHeight.toFloat()) {
+            cachedWidth = width
+            cachedHeight = height
+            rebuildGeometry(w, h)
+        }
 
-        val unit = min(w, h * 0.92f)
-        val headR = unit * 0.31f
-        val cx = w * 0.5f
-        val cy = h * 0.44f
+        canvas.drawColor(Color.BLACK)
 
         val (cBright, cMid, cDeep) = when (phase) {
-            Phase.LISTENING -> Triple(Color.rgb(90, 248, 255), Color.rgb(34, 211, 238), Color.rgb(8, 52, 82))
-            Phase.THINKING -> Triple(Color.rgb(176, 148, 255), Color.rgb(94, 155, 255), Color.rgb(24, 26, 68))
-            Phase.ACTING -> Triple(Color.rgb(255, 198, 92), Color.rgb(79, 156, 255), Color.rgb(42, 32, 22))
-            Phase.SPEAKING, Phase.GREETING -> Triple(Color.rgb(120, 246, 255), Color.rgb(56, 189, 248), Color.rgb(10, 44, 82))
-            else -> Triple(Color.rgb(72, 212, 245), Color.rgb(45, 130, 220), Color.rgb(8, 28, 54))
+            Phase.LISTENING -> Triple(Color.rgb(80, 255, 255), Color.rgb(30, 200, 230), Color.rgb(5, 40, 70))
+            Phase.THINKING -> Triple(Color.rgb(180, 160, 255), Color.rgb(100, 160, 255), Color.rgb(20, 20, 60))
+            Phase.ACTING -> Triple(Color.rgb(255, 200, 90), Color.rgb(90, 160, 255), Color.rgb(35, 25, 18))
+            Phase.SPEAKING, Phase.GREETING -> Triple(Color.rgb(100, 255, 255), Color.rgb(50, 190, 250), Color.rgb(8, 38, 75))
+            else -> Triple(Color.rgb(60, 220, 250), Color.rgb(40, 120, 210), Color.rgb(6, 22, 48))
         }
 
-        val auraPulse = when (phase) {
-            Phase.LISTENING -> 0.45f + smoothListen * 0.45f
-            Phase.SPEAKING, Phase.GREETING -> 0.42f + mouthOpen * 0.35f
-            Phase.THINKING, Phase.ACTING -> 0.42f + 0.14f * sin(elapsed * 3.5f)
-            else -> 0.26f + 0.06f * sin(elapsed * 1.8f)
-        }
-
-        auraPaint.shader = RadialGradient(
-            cx, cy, headR * 1.9f,
-            intArrayOf(
-                Color.argb((auraPulse * 115).toInt().coerceIn(0, 255), Color.red(cMid), Color.green(cMid), Color.blue(cMid)),
-                Color.argb((auraPulse * 42).toInt().coerceIn(0, 255), Color.red(cDeep), Color.green(cDeep), Color.blue(cDeep)),
-                Color.TRANSPARENT,
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(cx, cy, headR * 1.9f, auraPaint)
-
-        val platY = cy + headR * 1.38f
-        val platRx = headR * (1.06f + smoothListen * 0.08f)
-        val platRy = headR * 0.19f
-        ringPaint.strokeWidth = max(1.2f, headR * 0.022f)
-        ringPaint.color = Color.argb(120, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        rect.set(cx - platRx, platY - platRy, cx + platRx, platY + platRy)
-        canvas.drawOval(rect, ringPaint)
-        ringPaint.strokeWidth = max(1f, headR * 0.014f)
-        ringPaint.color = Color.argb(65, Color.red(cMid), Color.green(cMid), Color.blue(cMid))
-        rect.set(cx - platRx * 1.24f, platY - platRy * 1.25f, cx + platRx * 1.24f, platY + platRy * 1.25f)
-        canvas.drawOval(rect, ringPaint)
-
-        if (abs(cachedR - headR) > 0.5f || abs(cachedCx - cx) > 0.5f || abs(cachedCy - cy) > 0.5f) {
-            rebuildGeometry(cx, cy, headR)
-        }
-
-        val bobY = sin(elapsed * 1.9f) * headR * 0.022f - mouthOpen * headR * 0.018f
+        val bobY = sin(elapsed * 1.6f) * bitmapRect.height() * 0.015f
+        val breatheScale = 1f + 0.008f * sin(elapsed * 1.3f)
         val tiltDeg = when (phase) {
-            Phase.LISTENING -> 2.2f * sin(elapsed * 1.4f) - smoothListen * 2.5f
-            Phase.SPEAKING, Phase.GREETING -> 1.8f * sin(elapsed * 3.1f)
-            Phase.THINKING -> -3.0f + 1.2f * sin(elapsed * 1.6f)
-            else -> 1.0f * sin(elapsed * 0.9f)
+            Phase.LISTENING -> 1.5f * sin(elapsed * 1.2f) - smoothListen * 1.8f
+            Phase.SPEAKING, Phase.GREETING -> 1.2f * sin(elapsed * 2.8f)
+            Phase.THINKING -> -2.0f + 0.8f * sin(elapsed * 1.4f)
+            else -> 0.6f * sin(elapsed * 0.8f)
         }
 
         canvas.save()
         canvas.translate(0f, bobY)
-        canvas.rotate(tiltDeg, cx, cy)
+        canvas.scale(breatheScale, breatheScale, bitmapRect.centerX(), bitmapRect.centerY())
+        canvas.rotate(tiltDeg, bitmapRect.centerX(), bitmapRect.centerY())
 
-        headFillPaint.shader = LinearGradient(
-            cx, cy + headR * 0.65f, cx, platY,
-            intArrayOf(
-                Color.argb(185, Color.red(cDeep), Color.green(cDeep), Color.blue(cDeep)),
-                Color.argb(70, Color.red(cMid), Color.green(cMid), Color.blue(cMid)),
-                Color.TRANSPARENT,
-            ),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawPath(neckPath, headFillPaint)
-
-        headFillPaint.shader = RadialGradient(
-            cx - headR * 0.14f, cy - headR * 0.22f, headR * 1.35f,
-            intArrayOf(
-                Color.rgb(18, 48, 78),
-                Color.rgb(9, 24, 44),
-                Color.rgb(4, 10, 22),
-            ),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawPath(headPath, headFillPaint)
-
-        headGlowPaint.color = Color.argb(75, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        headGlowPaint.strokeWidth = max(3f, headR * 0.075f)
-        canvas.drawPath(headPath, headGlowPaint)
-
-        headRimPaint.color = Color.argb(225, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        headRimPaint.strokeWidth = max(1.4f, headR * 0.028f)
-        canvas.drawPath(headPath, headRimPaint)
-
-        canvas.save()
-        canvas.clipPath(headPath)
-        drawNeuralDetails(canvas, cx, cy, headR, cBright, cMid)
-        canvas.restore()
-
-        val nodeY = cy - headR * 0.56f
-        val nodeR = headR * 0.115f
-        ringPaint.strokeWidth = max(1.2f, headR * 0.020f)
-        ringPaint.color = Color.argb(if (phase == Phase.THINKING) 220 else 130, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        canvas.drawCircle(cx, nodeY, nodeR, ringPaint)
-        if (phase == Phase.THINKING || phase == Phase.ACTING) {
-            canvas.save()
-            canvas.rotate(elapsed * 160f, cx, nodeY)
-            rect.set(cx - nodeR * 1.45f, nodeY - nodeR * 1.45f, cx + nodeR * 1.45f, nodeY + nodeR * 1.45f)
-            canvas.drawArc(rect, 0f, 110f, false, ringPaint)
-            canvas.drawArc(rect, 180f, 110f, false, ringPaint)
-            canvas.restore()
-        }
-
-        drawEyesAndBrows(canvas, cx, cy, headR, cBright, cMid)
-        drawNose(canvas, cx, cy, headR, cBright)
-        drawMouth(canvas, cx, cy, headR, cBright, cMid)
+        drawHoloHead(canvas, cBright, cMid, cDeep)
+        drawOrbitalRings(canvas, cBright, cMid)
+        drawScanlines(canvas, cBright, cMid)
+        drawEyeFlares(canvas, cBright, cMid)
+        drawMouthWave(canvas, cBright, cMid)
+        drawAudioAura(canvas, cBright, cMid)
 
         canvas.restore()
 
         if (attached) postInvalidateOnAnimation()
     }
 
-    private fun rebuildGeometry(cx: Float, cy: Float, r: Float) {
-        cachedR = r; cachedCx = cx; cachedCy = cy
+    private fun rebuildGeometry(w: Float, h: Float) {
+        val unit = min(w, h)
+        val headW = unit * headWidthRatio
+        val headH = unit * headHeightRatio
+        val cx = w * 0.5f
+        val cy = h * 0.44f
 
-        headPath.reset()
-        headPath.moveTo(cx, cy - r * 1.02f)
-        headPath.cubicTo(
-            cx + r * 0.62f, cy - r * 1.02f,
-            cx + r * 0.88f, cy - r * 0.52f,
-            cx + r * 0.83f, cy + r * 0.02f,
-        )
-        headPath.cubicTo(
-            cx + r * 0.80f, cy + r * 0.42f,
-            cx + r * 0.60f, cy + r * 0.78f,
-            cx + r * 0.24f, cy + r * 0.96f,
-        )
-        headPath.cubicTo(
-            cx + r * 0.10f, cy + r * 1.03f,
-            cx - r * 0.10f, cy + r * 1.03f,
-            cx - r * 0.24f, cy + r * 0.96f,
-        )
-        headPath.cubicTo(
-            cx - r * 0.60f, cy + r * 0.78f,
-            cx - r * 0.80f, cy + r * 0.42f,
-            cx - r * 0.83f, cy + r * 0.02f,
-        )
-        headPath.cubicTo(
-            cx - r * 0.88f, cy - r * 0.52f,
-            cx - r * 0.62f, cy - r * 1.02f,
-            cx, cy - r * 1.02f,
-        )
-        headPath.close()
+        bitmapRect.set(cx - headW * 0.5f, cy - headH * 0.5f, cx + headW * 0.5f, cy + headH * 0.5f)
 
-        neckPath.reset()
-        neckPath.moveTo(cx - r * 0.34f, cy + r * 0.78f)
-        neckPath.lineTo(cx - r * 0.42f, cy + r * 1.24f)
-        neckPath.quadTo(cx - r * 0.76f, cy + r * 1.32f, cx - r * 0.88f, cy + r * 1.38f)
-        neckPath.lineTo(cx + r * 0.88f, cy + r * 1.38f)
-        neckPath.quadTo(cx + r * 0.76f, cy + r * 1.32f, cx + r * 0.42f, cy + r * 1.24f)
-        neckPath.lineTo(cx + r * 0.34f, cy + r * 0.78f)
-        neckPath.close()
+        vignettePath.reset()
+        vignettePath.addOval(bitmapRect, Path.Direction.CW)
+
+        val eyeY = bitmapRect.top + bitmapRect.height() * eyeCenterYRatio
+        val mouthY = bitmapRect.top + bitmapRect.height() * mouthCenterYRatio
+        val mouthW = bitmapRect.width() * 0.35f
+        val mouthH = bitmapRect.height() * 0.18f
+        mouthRect.set(cx - mouthW * 0.5f, mouthY - mouthH * 0.5f, cx + mouthW * 0.5f, mouthY + mouthH * 0.5f)
     }
 
-    private fun drawNeuralDetails(canvas: Canvas, cx: Float, cy: Float, r: Float, cBright: Int, cMid: Int) {
-        circuitPaint.color = Color.argb(65, Color.red(cMid), Color.green(cMid), Color.blue(cMid))
-        circuitPaint.strokeWidth = max(0.8f, r * 0.012f)
-        for (dir in floatArrayOf(-1f, 1f)) {
-            circuitPath.reset()
-            circuitPath.moveTo(cx + dir * r * 0.76f, cy - r * 0.24f)
-            circuitPath.lineTo(cx + dir * r * 0.56f, cy - r * 0.02f)
-            circuitPath.lineTo(cx + dir * r * 0.52f, cy + r * 0.30f)
-            circuitPath.lineTo(cx + dir * r * 0.30f, cy + r * 0.56f)
-            canvas.drawPath(circuitPath, circuitPaint)
+    private fun drawHoloHead(canvas: Canvas, cBright: Int, cMid: Int, cDeep: Int) {
+        holoBitmap?.let { bmp ->
+            val saveCount = canvas.saveLayer(bitmapRect, null, Canvas.ALL_SAVE_FLAG)
+            canvas.clipPath(vignettePath)
 
-            circuitPath.reset()
-            circuitPath.moveTo(cx + dir * r * 0.68f, cy + r * 0.14f)
-            circuitPath.lineTo(cx + dir * r * 0.46f, cy + r * 0.38f)
-            canvas.drawPath(circuitPath, circuitPaint)
-        }
-        val shimmer = 0.65f + 0.35f * sin(elapsed * 2.4f)
-        nodePaint.color = Color.argb((150 * shimmer).toInt(), Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        val nr = max(1.3f, r * 0.022f)
-        for (dir in floatArrayOf(-1f, 1f)) {
-            canvas.drawCircle(cx + dir * r * 0.56f, cy - r * 0.02f, nr, nodePaint)
-            canvas.drawCircle(cx + dir * r * 0.52f, cy + r * 0.30f, nr, nodePaint)
-            canvas.drawCircle(cx + dir * r * 0.30f, cy + r * 0.56f, nr * 0.9f, nodePaint)
-        }
-    }
-
-    private fun drawEyesAndBrows(canvas: Canvas, cx: Float, cy: Float, r: Float, cBright: Int, cMid: Int) {
-        val eyeY = cy - r * 0.11f
-        val eyeDx = r * 0.31f
-        val eyeW = r * 0.19f
-        val eyeH = r * 0.115f * (1f - blinkClose * 0.94f)
-
-        val gazeX = when (phase) {
-            Phase.THINKING -> r * 0.032f * sin(elapsed * 1.4f + 0.4f)
-            else -> r * 0.012f * sin(elapsed * 0.7f)
-        }
-        val gazeY = when (phase) {
-            Phase.THINKING -> -r * 0.022f
-            else -> 0f
-        }
-
-        val browLift = when (phase) {
-            Phase.LISTENING, Phase.GREETING -> -r * 0.030f - smoothListen * r * 0.02f
-            Phase.THINKING -> -r * 0.010f
-            else -> 0f
-        }
-        val browTilt = if (phase == Phase.THINKING || phase == Phase.ACTING) r * 0.022f else 0f
-
-        browPaint.color = Color.argb(190, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        browPaint.strokeWidth = max(1.6f, r * 0.030f)
-
-        for (i in 0..1) {
-            val dir = if (i == 0) -1f else 1f
-            val ex = cx + dir * eyeDx
-            val bPath = if (i == 0) eyePathL else eyePathR
-            bPath.reset()
-            bPath.moveTo(ex - dir * eyeW * 0.92f, eyeY - r * 0.19f + browLift + browTilt * 0.3f)
-            bPath.quadTo(
-                ex, eyeY - r * 0.25f + browLift,
-                ex + dir * eyeW * 0.95f, eyeY - r * 0.18f + browLift - browTilt,
-            )
-            canvas.drawPath(bPath, browPaint)
-
-            eyeSocketPaint.color = Color.rgb(3, 10, 22)
-            bPath.reset()
-            bPath.moveTo(ex - eyeW, eyeY)
-            bPath.quadTo(ex, eyeY - eyeH * 1.35f, ex + eyeW, eyeY)
-            bPath.quadTo(ex, eyeY + eyeH * 1.15f, ex - eyeW, eyeY)
-            bPath.close()
-            canvas.drawPath(bPath, eyeSocketPaint)
-
-            if (blinkClose < 0.88f) {
-                canvas.save()
-                canvas.clipPath(bPath)
-                val irisR = r * 0.088f
-                val ix = ex + gazeX
-                val iy = eyeY + gazeY
-                irisPaint.shader = RadialGradient(
-                    ix, iy, irisR,
-                    intArrayOf(Color.WHITE, cBright, cMid, Color.rgb(6, 40, 80)),
-                    floatArrayOf(0f, 0.32f, 0.72f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-                canvas.drawCircle(ix, iy, irisR, irisPaint)
-                canvas.drawCircle(ix, iy, irisR * 0.34f, pupilPaint)
-                canvas.drawCircle(ix - irisR * 0.32f, iy - irisR * 0.32f, irisR * 0.22f, catchlightPaint)
-                canvas.restore()
-            }
-
-            circuitPaint.color = Color.argb(185, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-            circuitPaint.strokeWidth = max(1.1f, r * 0.018f)
-            canvas.drawPath(bPath, circuitPaint)
-        }
-    }
-
-    private fun drawNose(canvas: Canvas, cx: Float, cy: Float, r: Float, cBright: Int) {
-        nosePaint.color = Color.argb(115, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        nosePaint.strokeWidth = max(1.1f, r * 0.018f)
-        circuitPath.reset()
-        circuitPath.moveTo(cx - r * 0.032f, cy - r * 0.06f)
-        circuitPath.lineTo(cx - r * 0.048f, cy + r * 0.19f)
-        circuitPath.quadTo(cx, cy + r * 0.24f, cx + r * 0.048f, cy + r * 0.19f)
-        circuitPath.lineTo(cx + r * 0.032f, cy - r * 0.06f)
-        canvas.drawPath(circuitPath, nosePaint)
-    }
-
-    private fun drawMouth(canvas: Canvas, cx: Float, cy: Float, r: Float, cBright: Int, cMid: Int) {
-        val my = cy + r * 0.44f + mouthOpen * r * 0.025f
-        val halfW = r * 0.24f * mouthWidth
-        val openH = r * (0.012f + mouthOpen * 0.165f)
-        val bowDip = r * 0.020f
-        val lipThick = max(1.5f, r * 0.028f)
-
-        if (mouthOpen > 0.06f) {
-            mouthPath.reset()
-            mouthPath.moveTo(cx - halfW, my)
-            mouthPath.cubicTo(
-                cx - halfW * 0.45f, my - bowDip - openH * 0.35f,
-                cx + halfW * 0.45f, my - bowDip - openH * 0.35f,
-                cx + halfW, my,
-            )
-            mouthPath.cubicTo(
-                cx + halfW * 0.55f, my + openH * 1.15f,
-                cx - halfW * 0.55f, my + openH * 1.15f,
-                cx - halfW, my,
-            )
-            mouthPath.close()
-
-            mouthCavityPaint.shader = RadialGradient(
-                cx, my + openH * 0.25f, max(halfW, openH),
+            val vignetteShader = RadialGradient(
+                bitmapRect.centerX(), bitmapRect.centerY(),
+                bitmapRect.width() * 0.55f,
                 intArrayOf(
-                    Color.argb((195 * mouthOpen).toInt().coerceIn(20, 220), Color.red(cBright), Color.green(cBright), Color.blue(cBright)),
-                    Color.rgb(4, 12, 26),
+                    Color.BLACK,
+                    Color.argb(180, 0, 0, 0),
+                    Color.argb(255, 0, 0, 0),
                 ),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
+                floatArrayOf(0f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
             )
-            canvas.drawPath(mouthPath, mouthCavityPaint)
+            vignettePaint.shader = vignetteShader
 
-            if (mouthOpen > 0.22f) {
-                canvas.save()
-                canvas.clipPath(mouthPath)
-                teethPaint.color = Color.argb((165 * mouthOpen).toInt().coerceIn(0, 180), 210, 248, 255)
-                rect.set(cx - halfW * 0.65f, my - openH * 0.4f, cx + halfW * 0.65f, my + openH * 0.22f)
-                canvas.drawRoundRect(rect, r * 0.04f, r * 0.04f, teethPaint)
-                canvas.restore()
+            canvas.drawBitmap(bmp, null, bitmapRect, null)
+            canvas.drawPath(vignettePath, vignettePaint)
+            canvas.restoreToCount(saveCount)
+        }
+    }
+
+    private fun drawOrbitalRings(canvas: Canvas, cBright: Int, cMid: Int) {
+        val cx = bitmapRect.centerX()
+        val cy = bitmapRect.centerY()
+        val baseR = bitmapRect.width() * 0.52f
+
+        val ringCount = 5
+        for (i in 0 until ringCount) {
+            val phaseOffset = i * (2f * PI / ringCount)
+            val radius = baseR * (1.08f + i * 0.06f)
+            val thickness = max(1.2f, bitmapRect.width() * 0.008f)
+
+            val speed = when (phase) {
+                Phase.THINKING -> 0.85f
+                Phase.SPEAKING, Phase.GREETING -> 0.7f
+                Phase.LISTENING -> 0.25f
+                else -> 0.12f
             }
+            val alphaBase = when (phase) {
+                Phase.THINKING -> 180
+                Phase.SPEAKING, Phase.GREETING -> 160
+                Phase.LISTENING -> 120 + (smoothListen * 60).toInt()
+                else -> 70
+            }
+            val rotation = (elapsed * speed * 35f + phaseOffset * 57.3f).toFloat()
+
+            canvas.save()
+            canvas.rotate(rotation, cx, cy)
+
+            val segments = 12
+            for (s in 0 until segments) {
+                val segmentAngle = 360f / segments
+                val startAngle = (s * segmentAngle + sin(elapsed * 2.5f + phaseOffset + s * 0.5f) * 8f).toFloat()
+                val sweep = (segmentAngle * (0.45f + 0.35f * sin(elapsed * 1.8f + phaseOffset + s * 0.3f))).toFloat()
+
+                val alpha = (alphaBase * (0.6f + 0.4f * sin(elapsed * 3f + phaseOffset + s * 0.4f))).toInt().coerceIn(0, 255)
+                val color = if (s % 3 == 0) cBright else cMid
+                ringPaint.color = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+                ringPaint.strokeWidth = thickness * (0.8f + 0.4f * sin(elapsed * 2f + s * 0.2f)).toFloat()
+
+                val rect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+                canvas.drawArc(rect, startAngle, sweep, false, ringPaint)
+            }
+            canvas.restore()
+        }
+    }
+
+    private fun drawScanlines(canvas: Canvas, cBright: Int, cMid: Int) {
+        val saveCount = canvas.saveLayer(bitmapRect, null, Canvas.ALL_SAVE_FLAG)
+        canvas.clipPath(vignettePath)
+
+        val scanlineCount = 30
+        val scanSpeed = when (phase) {
+            Phase.THINKING -> 2.8f
+            Phase.SPEAKING, Phase.GREETING -> 2.2f
+            Phase.LISTENING -> 1.5f
+            else -> 0.8f
         }
 
-        lipUpperPath.reset()
-        lipUpperPath.moveTo(cx - halfW, my)
-        lipUpperPath.cubicTo(
-            cx - halfW * 0.45f, my - bowDip * 1.4f - openH * 0.32f,
-            cx - halfW * 0.14f, my - bowDip * 1.8f - openH * 0.35f,
-            cx, my - bowDip * 0.45f - openH * 0.22f,
-        )
-        lipUpperPath.cubicTo(
-            cx + halfW * 0.14f, my - bowDip * 1.8f - openH * 0.35f,
-            cx + halfW * 0.45f, my - bowDip * 1.4f - openH * 0.32f,
-            cx + halfW, my,
-        )
+        for (i in 0 until scanlineCount) {
+            val progress = (elapsed * scanSpeed + i * (1f / scanlineCount)) % 1f
+            val y = bitmapRect.top + bitmapRect.height() * progress
+            val alpha = (40f * (1f - abs(progress - 0.5f) * 2f) * (if (phase == Phase.THINKING) 1.5f else 1f)).toInt().coerceIn(0, 80)
+            scanlinePaint.color = Color.argb(alpha, Color.red(cMid), Color.green(cMid), Color.blue(cMid))
+            canvas.drawLine(bitmapRect.left, y, bitmapRect.right, y, scanlinePaint)
+        }
+        canvas.restoreToCount(saveCount)
+    }
 
-        lipLowerPath.reset()
-        lipLowerPath.moveTo(cx - halfW * 0.94f, my + r * 0.008f)
-        lipLowerPath.cubicTo(
-            cx - halfW * 0.48f, my + r * 0.055f + openH * 1.15f,
-            cx + halfW * 0.48f, my + r * 0.055f + openH * 1.15f,
-            cx + halfW * 0.94f, my + r * 0.008f,
-        )
+    private fun drawEyeFlares(canvas: Canvas, cBright: Int, cMid: Int) {
+        val eyeY = bitmapRect.top + bitmapRect.height() * eyeCenterYRatio
+        val eyeDx = bitmapRect.width() * 0.22f
+        val flareR = bitmapRect.width() * 0.08f
 
-        lipPaint.strokeWidth = lipThick
-        lipPaint.color = Color.argb(235, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
-        canvas.drawPath(lipUpperPath, lipPaint)
-        lipPaint.strokeWidth = lipThick * 1.1f
-        lipPaint.color = Color.argb(190, Color.red(cMid), Color.green(cMid), Color.blue(cMid))
-        canvas.drawPath(lipLowerPath, lipPaint)
+        val pulse = when (phase) {
+            Phase.LISTENING -> 0.6f + smoothListen * 0.5f
+            Phase.THINKING -> 0.5f + 0.3f * sin(elapsed * 2.5f)
+            Phase.SPEAKING, Phase.GREETING -> 0.55f + mouthOpen * 0.45f
+            else -> 0.35f + 0.1f * sin(elapsed * 1.5f)
+        }
+
+        for (dir in floatArrayOf(-1f, 1f)) {
+            val ex = bitmapRect.centerX() + dir * eyeDx
+            val alpha = (180 * pulse).toInt().coerceIn(0, 255)
+            flarePaint.shader = RadialGradient(
+                ex, eyeY, flareR,
+                intArrayOf(
+                    Color.argb(alpha, Color.red(cBright), Color.green(cBright), Color.blue(cBright)),
+                    Color.argb((alpha * 0.3f).toInt(), Color.red(cMid), Color.green(cMid), Color.blue(cMid)),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(ex, eyeY, flareR, flarePaint)
+
+            val coreR = flareR * 0.35f
+            val coreAlpha = (255 * pulse).toInt().coerceIn(0, 255)
+            flarePaint.shader = RadialGradient(
+                ex, eyeY, coreR,
+                intArrayOf(Color.argb(coreAlpha, 200, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(ex, eyeY, coreR, flarePaint)
+        }
+    }
+
+    private fun drawMouthWave(canvas: Canvas, cBright: Int, cMid: Int) {
+        if (mouthOpen < 0.08f) return
+
+        val cx = bitmapRect.centerX()
+        val mouthY = bitmapRect.top + bitmapRect.height() * mouthCenterYRatio
+        val mouthW = bitmapRect.width() * 0.32f * (0.7f + mouthOpen * 0.5f)
+        val waveCount = 6
+
+        for (w in 0 until waveCount) {
+            val phaseOffset = w * (2f * PI / waveCount)
+            val alpha = (200 * mouthOpen * (0.6f + 0.4f * sin(elapsed * 8f + phaseOffset))).toInt().coerceIn(0, 255)
+            val waveH = mouthRect.height() * 0.4f * mouthOpen * (0.7f + 0.3f * sin(elapsed * 12f + phaseOffset)).toFloat()
+
+            mouthWavePaint.color = Color.argb(alpha, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
+            mouthWavePaint.strokeWidth = max(1.5f, bitmapRect.width() * 0.006f * (0.8f + 0.4f * sin(elapsed * 6f + w * 0.3f)).toFloat())
+
+            val path = Path()
+            path.moveTo(cx - mouthW * 0.5f, mouthY)
+            for (xStep in 0..16) {
+                val t = xStep / 16f
+                val x = cx - mouthW * 0.5f + mouthW * t
+                val y = mouthY + sin(t * PI * 2f + elapsed * 14f + phaseOffset).toFloat() * waveH * (1f - abs(t - 0.5f) * 1.5f)
+                path.lineTo(x, y)
+            }
+            canvas.drawPath(path, mouthWavePaint)
+        }
+
+        val jawShimmerAlpha = (150 * mouthOpen * (0.5f + 0.5f * sin(elapsed * 10f))).toInt().coerceIn(0, 180)
+        val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = max(2f, bitmapRect.width() * 0.008f)
+            color = Color.argb(jawShimmerAlpha, Color.red(cBright), Color.green(cBright), Color.blue(cBright))
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
+        val jawPath = Path()
+        jawPath.moveTo(cx - mouthW * 0.55f, mouthY + mouthRect.height() * 0.25f)
+        jawPath.quadTo(cx, mouthY + mouthRect.height() * 0.55f + sin(elapsed * 8f) * 4f, cx + mouthW * 0.55f, mouthY + mouthRect.height() * 0.25f)
+        canvas.drawPath(jawPath, shimmerPaint)
+    }
+
+    private fun drawAudioAura(canvas: Canvas, cBright: Int, cMid: Int) {
+        if (mouthOpen < 0.05f) return
+
+        val cx = bitmapRect.centerX()
+        val mouthY = bitmapRect.top + bitmapRect.height() * mouthCenterYRatio
+        val maxR = bitmapRect.width() * 0.35f * (0.5f + mouthOpen * 1.2f)
+
+        for (layer in 0..2) {
+            val layerProgress = (elapsed * 1.8f + layer * 0.33f) % 1f
+            val r = maxR * layerProgress
+            val alpha = (120 * mouthOpen * (1f - layerProgress) * (0.7f + 0.3f * sin(elapsed * 4f))).toInt().coerceIn(0, 150)
+            val color = if (layer == 0) cBright else cMid
+            auraPaint.shader = RadialGradient(
+                cx, mouthY, r,
+                intArrayOf(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, mouthY, r, auraPaint)
+        }
     }
 }

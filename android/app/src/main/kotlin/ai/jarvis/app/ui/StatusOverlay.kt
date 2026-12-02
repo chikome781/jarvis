@@ -2,9 +2,7 @@ package ai.jarvis.app.ui
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,7 +12,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -34,10 +31,8 @@ object StatusOverlay {
     private var container: FrameLayout? = null
     private var avatar: JarvisAvatarView? = null
     private var label: TextView? = null
-    private var bgDrawable: GradientDrawable? = null
     private var wm: WindowManager? = null
     private var scope: CoroutineScope? = null
-    private var strokePx: Int = 2
 
     @Volatile var appVisible: Boolean = false
         set(value) { field = value; update(VoiceSession.state.value) }
@@ -61,10 +56,8 @@ object StatusOverlay {
 
     private fun showNow(text: String, phase: VoiceSession.Phase) {
         val accent = accentFor(phase)
-        val borderColor = Color.argb(135, Color.red(accent), Color.green(accent), Color.blue(accent))
         if (container != null) {
             label?.text = text
-            bgDrawable?.setStroke(strokePx, borderColor)
             return
         }
         val bridge = AccessibilityBridge.instance
@@ -80,16 +73,8 @@ object StatusOverlay {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics).toInt() }
-        strokePx = maxOf(1, dp(1f))
-        val radius = dp(18f).toFloat()
-        val cardW = dp(104f)
-        val cardH = dp(128f)
-
-        val bg = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(Color.BLACK)
-            setStroke(strokePx, borderColor)
-        }
+        val cardW = dp(96f)
+        val cardH = dp(96f)
 
         val av = JarvisAvatarView(ctx).apply {
             updateState(phase, AudioCapture.level.value, VoiceSession.speechLevel.value)
@@ -98,23 +83,17 @@ object StatusOverlay {
         val tv = TextView(ctx).apply {
             this.text = text
             setTextColor(Color.rgb(228, 240, 252))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(6f), dp(3f), dp(6f), dp(4f))
-            setBackgroundColor(Color.argb(185, 5, 8, 14))
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+            setBackgroundColor(Color.argb(160, 3, 6, 12))
         }
 
         val root = FrameLayout(ctx).apply {
-            background = bg
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, radius)
-                }
-            }
-            clipToOutline = true
-            elevation = dp(10f).toFloat()
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = dp(8f).toFloat()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(av, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(
@@ -133,9 +112,9 @@ object StatusOverlay {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dp(10f)
+            x = dp(8f)
             val sb = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
-            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(28f)) + dp(8f)
+            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(24f)) + dp(6f)
         }
 
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -144,7 +123,6 @@ object StatusOverlay {
             container = root
             avatar = av
             label = tv
-            bgDrawable = bg
             wm = manager
             scope?.cancel()
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
@@ -154,8 +132,6 @@ object StatusOverlay {
                     }.collect { (st, listen, speech) ->
                         avatar?.updateState(st.phase, listen, speech)
                         label?.text = VoiceSession.describe(st)
-                        val ac = accentFor(st.phase)
-                        bgDrawable?.setStroke(strokePx, Color.argb(135, Color.red(ac), Color.green(ac), Color.blue(ac)))
                     }
                 }
             }
@@ -171,7 +147,6 @@ object StatusOverlay {
         container = null
         avatar = null
         label = null
-        bgDrawable = null
         wm = null
     }
 }

@@ -275,11 +275,8 @@ private fun AvatarStage(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = if (state.phase.active) phaseAccent(state.phase) else cs.outline
-    Surface(
-        color = Color.Black,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = if (state.phase.active) 0.55f else 0.7f)),
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
@@ -295,7 +292,7 @@ private fun AvatarStage(
                     phase = state.phase,
                     listenLevel = listenLevel,
                     speechLevel = speechLevel,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.size(44.dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -374,13 +371,9 @@ private fun EmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            color = Color.Black,
-            shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, cs.outlineVariant),
-            modifier = Modifier
+        Box(
+            Modifier
                 .size(236.dp)
-                .clip(RoundedCornerShape(28.dp))
                 .clickable(onClick = onMic),
         ) {
             JarvisAvatar(
