@@ -310,6 +310,7 @@ private fun VoicePage(onBack: () -> Unit, openEnroll: () -> Unit) {
     val charging by s.wakeChargingOnly.collectAsState(initial = false)
     val profile by s.wakeProfile.collectAsState(initial = "")
     val stopListen by s.stopListen.collectAsState(initial = true)
+    val bargeIn by s.bargeInEnabled.collectAsState(initial = true)
     val continuous by s.autoListen.collectAsState(initial = false)
     val speak by s.speakReplies.collectAsState(initial = true)
 
@@ -377,6 +378,7 @@ private fun VoicePage(onBack: () -> Unit, openEnroll: () -> Unit) {
         }
 
         Section(stringResource(R.string.during_tasks))
+        SwitchRow(stringResource(R.string.barge_in), stringResource(R.string.barge_in_sub), bargeIn) { scope.launch { s.setBargeInEnabled(it) } }
         SwitchRow(stringResource(R.string.stop_listen), stringResource(R.string.stop_listen_sub), stopListen) { scope.launch { s.setStopListen(it) } }
         SwitchRow(stringResource(R.string.continuous_listen), stringResource(R.string.continuous_listen_sub), continuous) { scope.launch { s.setAutoListen(it) } }
     }

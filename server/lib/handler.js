@@ -5,7 +5,7 @@ import { systemPrompt, stepPrompt } from './prompt.js';
 import { planSchema, stepSchema } from './schema.js';
 import { validatePlan, validateStepResponse } from './validate.js';
 import { newRequestId, log, logUtterance } from './log.js';
-import { conversePrompt, converseSchema, buildConverseUser, validateConverse, detectGoodbye, salvageConverse } from './converse.js';
+import { conversePrompt, converseSchema, buildConverseUser, validateConverse, detectGoodbye, salvageConverse, isWakeName, normalizeSessionState } from './converse.js';
 import { synthesize, MAX_TTS_CHARS, ttsModels } from './tts.js';
 import { geminiProvider } from './providers/gemini.js';
 import { readAudio, isSilent, sttPrompt, sttSchema, converseAudioPrompt, converseAudioUser, cleanTranscript, normLang } from './stt.js';
@@ -507,7 +507,10 @@ export async function handleConverse(req, res) {
   const maxChars = Number(process.env.MAX_UTTERANCE_CHARS || 2000);
   const locale = typeof body.locale === 'string' ? body.locale.slice(0, 12) : 'fa-IR';
   const userName = typeof body.userName === 'string' && body.userName.trim() ? body.userName.trim().slice(0, 40) : 'عرفان';
-  const history = sanitizeHistory(body.history);
+  const rawHist = sanitizeHistory(body.history);
+  const history = rawHist.slice(-6);
+  const sessionState = normalizeSessionState(body.session_state || body.sessionState, rawHist);
+  const replyLang = locale.startsWith('en') ? 'en' : 'fa';
   let image = null;
   if (typeof body.screenImage === 'string' && body.screenImage.length > 100) {
     const mime = typeof body.screenImageMime === 'string' ? body.screenImageMime : 'image/jpeg';
@@ -519,7 +522,7 @@ export async function handleConverse(req, res) {
   const audio = readAudio(body);
   if (audio.error) { json(res, audio.status, { error: audio.error }, headers); return; }
   if (!utterance && audio.audio) {
-    await converseFromAudio({ req, res, requestId, started, sel, headers, audio, locale, userName, history });
+    await converseFromAudio({ req, res, requestId, started, sel, headers, audio, locale, userName, history, sessionState, replyLang });
     return;
   }
 
@@ -528,6 +531,10 @@ export async function handleConverse(req, res) {
   logUtterance(requestId, utterance);
 
   // Fast path: a bare goodbye ends the session without a model call.
+  if (isWakeName(utterance)) {
+    json(res, 200, { requestId, mode: 'converse', reply_text: replyLang === 'en' ? 'Yes?' : 'بله؟', intent: 'chat', task_goal: '', end_conversation: false, provider: 'local', model: 'wake-rule' }, headers);
+    return;
+  }
   if (detectGoodbye(utterance)) {
     json(res, 200, {
       requestId, mode: 'converse', reply_text: `خدانگهدار ${userName}! هر وقت کارم داشتی صدام کن.`,
@@ -544,7 +551,7 @@ export async function handleConverse(req, res) {
     try {
       const r = await getProvider(fastName).generatePlan({
         system: conversePrompt({ locale, userName }),
-        user: buildConverseUser({ utterance, history }),
+        user: buildConverseUser({ utterance, history, sessionState }),
         schema: null, apiKey: null, model: process.env.CONVERSE_MODEL || null,
         temperature: 0.4, maxOutputTokens: 600,
         timeoutMs: Number(process.env.CONVERSE_FAST_TIMEOUT_MS || 3500),
@@ -563,7 +570,7 @@ export async function handleConverse(req, res) {
   }
   const callModel = (timeoutMs) => getProvider(sel.providerName).generatePlan({
       system: conversePrompt({ locale, userName }),
-      user: buildConverseUser({ utterance, history }),
+      user: buildConverseUser({ utterance, history, sessionState }),
       // Free-form JSON (no constrained decoding) is the default: with a
       // responseSchema, flash-lite tends to loop inside task_goal.
       schema: useConverseSchema(req) ? converseSchema() : null,
@@ -599,7 +606,7 @@ export async function handleConverse(req, res) {
     json(res, status, { error: code, message: errorMessage(code, err.message), detail: String(err.message || '').slice(0, 300), requestId }, headers);
     return;
   }
-  const out = validateConverse(result.json, utterance);
+  const out = validateConverse(result.json, utterance, { replyLang, history, sessionState });
   log('info', 'converse_ok', { requestId, intent: out.intent, end: out.end_conversation, model: result.model, ms: Date.now() - started });
   json(res, 200, { requestId, mode: 'converse', ...out, provider: result.model && fastName && result.model === (process.env.CONVERSE_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning') ? fastName : sel.providerName, model: result.model, usage: result.usage || {} }, headers);
 }
@@ -677,7 +684,7 @@ async function transcribe({ sel, audio, timeoutMs }) {
   return { transcript, lang: normLang(r.json?.lang, transcript), model: r.model };
 }
 
-async function converseFromAudio({ res, requestId, started, sel, headers, audio, locale, userName, history }) {
+async function converseFromAudio({ res, requestId, started, sel, headers, audio, locale, userName, history, sessionState = null, replyLang = 'fa' }) {
   if (!(sel.providerName === 'gemini' && sel.apiKey) && !(process.env.GEMINI_API_KEY || process.env.KAGGLE_API_TOKEN)) {
     json(res, 500, { error: 'server_misconfigured', message: 'Speech recognition needs GEMINI_API_KEY on the server.' }, headers);
     return;
@@ -690,7 +697,7 @@ async function converseFromAudio({ res, requestId, started, sel, headers, audio,
   const { apiKey, model } = audioModelFor(sel, 'converse');
   const call = (timeoutMs) => geminiProvider.generatePlan({
     system: converseAudioPrompt({ locale, userName }),
-    user: converseAudioUser({ history }),
+    user: converseAudioUser({ history, sessionState }),
     schema: null,
     image: { mime: audio.mime, data: audio.audio },
     apiKey, model, temperature: 0.3, maxOutputTokens: 900, timeoutMs,
@@ -728,8 +735,10 @@ async function converseFromAudio({ res, requestId, started, sel, headers, audio,
   let out;
   if (detectGoodbye(transcript)) {
     out = { reply_text: lang === 'en' ? 'Bye! Call me anytime.' : `خدانگهدار ${userName}! هر وقت کارم داشتی صدام کن.`, intent: 'chat', task_goal: '', end_conversation: true };
+  } else if (isWakeName(transcript)) {
+    out = { reply_text: lang === 'en' ? 'Yes?' : 'بله؟', intent: 'chat', task_goal: '', end_conversation: false };
   } else {
-    out = validateConverse(result.json, transcript);
+    out = validateConverse(result.json, transcript, { replyLang, history, sessionState });
   }
   log('info', 'converse_audio_ok', { requestId, intent: out.intent, end: out.end_conversation, model: result.model, lang, ms: Date.now() - started });
   json(res, 200, { requestId, mode: 'converse', transcript, lang, empty: false, ...out, provider: 'gemini', model: result.model, usage: result.usage || {} }, headers);

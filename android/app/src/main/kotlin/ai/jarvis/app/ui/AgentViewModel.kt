@@ -26,6 +26,8 @@ import ai.jarvis.core.StopReason
 import ai.jarvis.core.TaskNote
 import ai.jarvis.core.Turn
 import ai.jarvis.core.Ui
+import ai.jarvis.core.voice.TurnSpeech
+import ai.jarvis.core.voice.VoiceIntents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +88,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
     private var lastFa = true
+    private var lastSubmittedTask = ""
+    private var lastSubmittedDoneAt = 0L
 
     // ------------------------------------------------------------------- loop
 
@@ -127,16 +131,27 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     fun submit(utterance: String) {
         val text = utterance.trim()
         if (text.isBlank() || _running.value) return
+        lastFa = Regex("[\u0600-\u06FF]").containsMatchIn(text)
+        if (VoiceIntents.isWakeName(text)) {
+            VoiceSession.add(VoiceSession.Kind.USER, text)
+            val dec = TurnSpeech.decide(null, lastLine = VoiceSession.lastAssistantLine(), userText = text, persian = lastFa)
+            if (dec.speak) {
+                VoiceSession.add(VoiceSession.Kind.JARVIS, dec.text)
+                remember("assistant", dec.text)
+            }
+            return
+        }
+        val normText = VoiceIntents.normalize(text)
+        if (VoiceSession.isDuplicateTask(text) || (normText == lastSubmittedTask && System.currentTimeMillis() - lastSubmittedDoneAt < 5_000L)) return
         VoiceSession.add(VoiceSession.Kind.USER, text)
         _running.value = true
-        lastFa = Regex("[\\u0600-\\u06FF]").containsMatchIn(text)
 
         job = viewModelScope.launch {
             try {
                 val snap = settings.snapshot()
                 VoiceSession.set(VoiceSession.Phase.THINKING)
                 val resp = try {
-                    bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(12), snap.locale, snap.userName))
+                    bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(6), snap.locale, snap.userName, sessionState = VoiceSession.sessionState()))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -145,33 +160,39 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 remember("user", text)
                 if (!resp.isTask) {
-                    VoiceSession.add(VoiceSession.Kind.JARVIS, resp.replyText)
-                    remember("assistant", resp.replyText)
-                    if (snap.speakReplies) speakQuietly(resp.replyText)
+                    val dec = TurnSpeech.decide(resp, lastLine = VoiceSession.lastAssistantLine(), userText = text, persian = lastFa)
+                    if (dec.speak) {
+                        VoiceSession.add(VoiceSession.Kind.JARVIS, dec.text)
+                        remember("assistant", dec.text)
+                        if (snap.speakReplies) speakQuietly(dec.text)
+                    }
                     return@launch
                 }
-                if (resp.replyText.isNotBlank()) VoiceSession.add(VoiceSession.Kind.JARVIS, resp.replyText)
+                VoiceSession.beginTask(resp.taskGoal)
                 VoiceSession.add(VoiceSession.Kind.STEP, resp.taskGoal)
                 VoiceSession.set(VoiceSession.Phase.ACTING)
                 val loop = AgentLoop(planner = bridge, device = device, ui = ui, maxIterations = snap.maxIterations)
                 val result = try {
-                    loop.run(resp.taskGoal, VoiceSession.recentTurns(12), snap.locale)
+                    loop.run(resp.taskGoal, VoiceSession.recentTurns(6), snap.locale)
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    // v3.2: stopped by the user — still remember what was done.
+                    val lastStep = loop.stepLog.lastOrNull()?.step?.let { TaskNote.label(it) }
+                    VoiceSession.recordTaskOutcome(resp.taskGoal, StopReason.CANCELLED, lastStep)
                     remember("assistant", TaskNote.format(resp.taskGoal, loop.stepLog, null))
                     throw e
                 }
-                val spoken = when (result.reason) {
-                    StopReason.MAX_ITERATIONS -> if (lastFa) "به سقف مراحل رسیدم و کار تمام نشد." else "I hit the step limit before finishing."
-                    StopReason.FAILED -> result.speech.ifBlank { if (lastFa) "نشد." else "That didn't work." }
-                    StopReason.CANCELLED -> if (lastFa) "متوقف شد." else "Stopped."
-                    else -> result.speech.ifBlank { if (lastFa) "انجام شد." else "Done." }
+                val lastStep = result.outcomes.lastOrNull()?.step?.let { TaskNote.label(it) }
+                VoiceSession.recordTaskOutcome(resp.taskGoal, result.reason, lastStep)
+                if (result.reason == StopReason.DONE) {
+                    lastSubmittedTask = normText
+                    lastSubmittedDoneAt = System.currentTimeMillis()
                 }
-                VoiceSession.add(if (result.reason == StopReason.FAILED) VoiceSession.Kind.ERROR else VoiceSession.Kind.JARVIS, spoken)
-                // v3.2: the reply plus a compact note of the steps, so the next
-                // /api/converse call knows what actually happened.
-                remember("assistant", spoken + "\n" + TaskNote.format(resp.taskGoal, result))
-                if (snap.speakReplies) speakQuietly(spoken)
+                val dec = TurnSpeech.decide(resp, result, lastLine = VoiceSession.lastAssistantLine(), userText = text, persian = lastFa)
+                if (dec.speak) {
+                    VoiceSession.add(if (dec.error) VoiceSession.Kind.ERROR else VoiceSession.Kind.JARVIS, dec.text)
+                    if (snap.speakReplies) speakQuietly(dec.text)
+                }
+                val prefix = if (dec.speak) dec.text + "\n" else ""
+                remember("assistant", prefix + TaskNote.format(resp.taskGoal, result))
             } finally {
                 _running.value = false
                 if (VoiceSession.state.value.phase == VoiceSession.Phase.THINKING || VoiceSession.state.value.phase == VoiceSession.Phase.ACTING) {

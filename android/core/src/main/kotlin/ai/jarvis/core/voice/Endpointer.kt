@@ -26,7 +26,7 @@ class Endpointer(
     var startTimeoutMs: Int = 7_000,
     var endSilenceMs: Int = 900,
     var maxMs: Int = 15_000,
-    var minSpeechMs: Int = 240,
+    var minSpeechMs: Int = 400,
     private val startFrames: Int = 3,
     private val absMinRms: Double = 180.0,
     private val ratio: Double = 2.8,

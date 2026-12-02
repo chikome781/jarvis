@@ -12,6 +12,54 @@
 export const GOODBYE_RE = /(^|[\s،,.!؟?])(خدا ?حافظ|خدافظ|خدافس|خدانگهدار|خداحافظی|بای|بای بای|شب ?بخیر|دیگه کاری ندارم|کاری ندارم|مرسی کافیه|ممنون کافیه|bye|goodbye|good ?night)([\s،,.!؟?]|$)/i;
 
 /** Pure fast path: a bare goodbye needs no model call. */
+const WAKE_NAMES = new Set(['جارویس', 'جرویس', 'jarvis', 'jervis']);
+const WAKE_PREFIXES = new Set(['هی', 'ای', 'آهای', 'های', 'بگو', 'hey', 'hi', 'ok', 'okay']);
+const EXPLICIT_TASK_RE = /(^|[\s،,.!؟?])(باز کن|بزن|برو|بفرست|بگیر|ببند|اسکرول|بخون|بنویس|پاک کن|تنظیم کن|زنگ بزن|خاموش کن|روشن کن|جستجو کن|چک کن|نگاه کن|بگرد|open|tap|click|go|send|close|scroll|call|set|search)([\s،,.!؟?]|$)/i;
+
+export function isWakeName(utterance) {
+  const u = String(utterance || '').trim().replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک').replace(/[،,.!؟?«»"']/g, ' ').toLowerCase().trim();
+  if (!u) return false;
+  const words = u.split(/\s+/).filter(Boolean);
+  if (words.length === 1) return WAKE_NAMES.has(words[0]);
+  if (words.length === 2) return WAKE_PREFIXES.has(words[0]) && WAKE_NAMES.has(words[1]);
+  return false;
+}
+
+export function normalizeSessionState(sessionState, history = []) {
+  const src = sessionState && typeof sessionState === 'object' ? sessionState : {};
+  let current_task = typeof src.current_task === 'string' && src.current_task.trim()
+    ? src.current_task.trim().slice(0, 200)
+    : (typeof src.currentTask === 'string' && src.currentTask.trim() ? src.currentTask.trim().slice(0, 200) : null);
+  let last_result = src.last_result || src.lastResult || null;
+  const last_step = src.last_step || src.lastStep || null;
+  if (!last_result && Array.isArray(history)) {
+    const lastAssistant = [...history].reverse().find((t) => t?.role === 'assistant');
+    if (lastAssistant && String(lastAssistant.content || '').includes('[ABANDONED]')) {
+      last_result = 'abandoned';
+      current_task = null;
+    }
+  }
+  if (last_result === 'abandoned') current_task = null;
+  return {
+    current_task: current_task ?? null,
+    last_result: ['ok', 'failed', 'abandoned'].includes(last_result) ? last_result : null,
+    last_step: typeof last_step === 'string' && last_step.trim() ? last_step.trim().slice(0, 120) : null,
+  };
+}
+
+export function enforceReplyLang(reply, replyLang = 'fa') {
+  const text = String(reply || '').trim();
+  if (!text || replyLang !== 'fa') return text;
+  const sentences = text.split(/(?<=[.!؟?\n])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const kept = sentences.filter((s) => {
+    const latin = (s.match(/[A-Za-z]/g) || []).length;
+    const fa = (s.match(/[\u0600-\u06FF]/g) || []).length;
+    const total = latin + fa;
+    return total === 0 || (latin / total) <= 0.6;
+  });
+  return kept.join(' ').trim();
+}
+
 export function detectGoodbye(utterance) {
   const u = String(utterance || '').trim().replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک');
   if (!u) return false;
@@ -56,6 +104,8 @@ export function conversePrompt({ locale = 'fa-IR', userName = 'عرفان', now 
   return `You are Jarvis (جارویس), ${userName}'s personal voice assistant living on his Android phone (Galaxy A15).
 You are in a hands-free spoken conversation, like Gemini Live or Siri. Language: ${lang}.
 Never answer a Persian sentence in English.
+- When locale is Persian (fa), NEVER copy or read English text/captions on screen aloud inside reply_text; always translate or paraphrase in natural Persian.
+- NEVER pre-announce actions for intent="task" (keep reply_text="" or one word). If Session state has last_result="abandoned" or history ends with [ABANDONED], NEVER resume that abandoned task unless the user explicitly gives a new command.
 
 تو «جارویس» هستی، دستیار صوتی شخصی ${userName}. لحنت گرم، صمیمی، کوتاه و طبیعی است؛ مثل یک دوست باهوش که حرف می‌زند، نه یک گزارش.
 - کاربر را «${userName}» صدا بزن، ولی نه در هر جمله؛ گاهی.
@@ -83,11 +133,16 @@ User: «پایتخت ژاپن کجاست؟» → {"reply_text":"توکیو.","in
 Answer with JSON only: {"reply_text": string, "intent": "chat"|"task", "task_goal": string, "end_conversation": boolean}`;
 }
 
-export function buildConverseUser({ utterance, history }) {
-  const parts = [];
-  if (history.length) {
+export function buildConverseUser({ utterance, history = [], sessionState = null }) {
+  const state = normalizeSessionState(sessionState, history);
+  if (!Object.prototype.hasOwnProperty.call(state, 'current_task')) {
+    throw new Error('session state payload must include current_task');
+  }
+  const recent = Array.isArray(history) ? history.slice(-6) : [];
+  const parts = ['## Session state', JSON.stringify(state), ''];
+  if (recent.length) {
     parts.push('## Conversation so far');
-    for (const t of history) parts.push(`${t.role === 'user' ? 'User' : 'Jarvis'}: ${t.content}`);
+    for (const t of recent) parts.push(`${t.role === 'user' ? 'User' : 'Jarvis'}: ${t.content}`);
     parts.push('');
   }
   parts.push('## The user just said');
@@ -96,17 +151,27 @@ export function buildConverseUser({ utterance, history }) {
 }
 
 /** Normalises whatever the model returned into the wire shape. Never throws. */
-export function validateConverse(json, utterance = '') {
+export function validateConverse(json, utterance = '', opts = {}) {
+  const u = String(utterance || '').trim();
+  const replyLang = opts.replyLang || (/[\u0600-\u06FF]/.test(u) ? 'fa' : 'en');
+  if (isWakeName(u)) {
+    return { reply_text: replyLang === 'en' ? 'Yes?' : 'بله؟', intent: 'chat', task_goal: '', end_conversation: false };
+  }
   const out = { reply_text: '', intent: 'chat', task_goal: '', end_conversation: false };
   const j = json && typeof json === 'object' ? json : {};
   const reply = typeof j.reply_text === 'string' ? j.reply_text : (typeof j.reply === 'string' ? j.reply : '');
-  out.reply_text = stripForSpeech(reply).slice(0, 1200);
+  out.reply_text = enforceReplyLang(stripForSpeech(reply).slice(0, 1200), replyLang);
   out.intent = j.intent === 'task' ? 'task' : 'chat';
   out.task_goal = typeof j.task_goal === 'string' ? tidyGoal(j.task_goal) : '';
   out.end_conversation = j.end_conversation === true;
-  if (out.intent === 'task' && !out.task_goal) out.task_goal = String(utterance).trim();
+  const st = normalizeSessionState(opts.sessionState, opts.history);
+  if (st.last_result === 'abandoned' && out.intent === 'task' && !EXPLICIT_TASK_RE.test(` ${u.replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک')} `)) {
+    out.intent = 'chat';
+    out.task_goal = '';
+    if (!out.reply_text || out.reply_text === 'باشه.') out.reply_text = replyLang === 'en' ? 'Okay.' : 'باشه، کاری داشتی بگو.';
+  }
+  if (out.intent === 'task' && !out.task_goal) out.task_goal = u;
   if (out.intent === 'chat') out.task_goal = '';
-  // The model said goodbye but forgot the flag: trust the words.
   if (!out.end_conversation && out.intent === 'chat' && /(خدانگهدار|خداحافظ|خدافظ)/.test(out.reply_text)) out.end_conversation = true;
   if (out.end_conversation) { out.intent = 'chat'; out.task_goal = ''; }
   if (!out.reply_text) out.reply_text = out.intent === 'task' ? 'باشه.' : 'ببخشید، متوجه نشدم. دوباره بگو؟';

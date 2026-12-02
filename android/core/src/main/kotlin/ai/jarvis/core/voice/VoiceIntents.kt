@@ -57,4 +57,16 @@ object VoiceIntents {
         if (YES.any { padded.contains(" $it ") }) return true
         return null
     }
+
+    private val WAKE_NAMES = setOf("جارویس", "jarvis")
+    private val WAKE_PREFIXES = setOf("ای", "هی", "آهای", "الو", "جانم", "hey", "hi", "ok", "okay")
+
+    /** True when the utterance is just calling Jarvis by name (<= 2 words). */
+    fun isWakeName(text: String): Boolean {
+        val n = normalize(text)
+        if (n.isEmpty()) return false
+        val words = n.split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty() || words.size > 2) return false
+        return words.any { it in WAKE_NAMES } && words.all { it in WAKE_NAMES || it in WAKE_PREFIXES }
+    }
 }

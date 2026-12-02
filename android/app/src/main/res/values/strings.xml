@@ -140,4 +140,6 @@
     <string name="notif_end">End</string>
     <string name="notif_wake_off">Turn off Hey Jarvis</string>
     <string name="assist_label">Jarvis</string>
+    <string name="barge_in">Interrupt Jarvis by speaking</string>
+    <string name="barge_in_sub">Pause task and stop voice when you start talking</string>
 </resources>

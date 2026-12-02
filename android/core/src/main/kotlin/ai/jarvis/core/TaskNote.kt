@@ -45,7 +45,7 @@ object TaskNote {
     }
 
     private fun ending(reason: StopReason?, pausedForUser: Boolean): String = when (reason) {
-        null, StopReason.CANCELLED -> "stopped by user"
+        null, StopReason.CANCELLED -> "[ABANDONED] stopped by user"
         StopReason.DONE -> "done"
         StopReason.NEEDS_USER -> if (pausedForUser) "handed to user" else "waiting for user"
         StopReason.MAX_ITERATIONS -> "step limit reached"
@@ -53,7 +53,7 @@ object TaskNote {
     }
 
     /**
-     * "[task: <goal>] steps: open_app(Settings) ok; scroll(down) FAILED (no effect) x3; stopped by user"
+     * "[task: <goal>] steps: open_app(Settings) ok; scroll(down) FAILED (no effect) x3; [ABANDONED] stopped by user"
      * Consecutive identical steps are folded into "xN"; the middle is elided to
      * stay within [maxChars]. [reason] null means the user cancelled it.
      */

@@ -45,6 +45,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val WAKE_THRESHOLD = floatPreferencesKey("wake_threshold")
         val USER_NAME = stringPreferencesKey("user_name")
         val STOP_LISTEN = booleanPreferencesKey("stop_listen_during_task")
+        val BARGE_IN = booleanPreferencesKey("barge_in_enabled")
         // v3.1
         val MIGRATED_31 = booleanPreferencesKey("migrated_31")
         val WAKE_SCREEN_ONLY = booleanPreferencesKey("wake_screen_on_only")
@@ -82,6 +83,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
     val userName: Flow<String> = context.dataStore.data.map { it[Keys.USER_NAME] ?: "عرفان" }
     /** Listen for «بسه / وایسا» while a task runs (costs recognizer beeps on some phones). */
     val stopListen: Flow<Boolean> = context.dataStore.data.map { it[Keys.STOP_LISTEN] ?: true }
+    val bargeInEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.BARGE_IN] ?: true }
 
     /** Decrypted on read; empty when the user relies on the server's own key. */
     val aiKey: Flow<String> = context.dataStore.data.map { KeyVault.decrypt(it[Keys.AI_KEY_ENC] ?: "") }
@@ -133,6 +135,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
     suspend fun setWakeThreshold(value: Float) = context.dataStore.edit { it[Keys.WAKE_THRESHOLD] = value.coerceIn(0.2f, 0.9f) }
     suspend fun setUserName(value: String) = context.dataStore.edit { it[Keys.USER_NAME] = value.trim().ifBlank { "عرفان" } }
     suspend fun setStopListen(value: Boolean) = context.dataStore.edit { it[Keys.STOP_LISTEN] = value }
+    suspend fun setBargeInEnabled(value: Boolean) = context.dataStore.edit { it[Keys.BARGE_IN] = value }
     suspend fun setWakeScreenOnly(value: Boolean) = context.dataStore.edit { it[Keys.WAKE_SCREEN_ONLY] = value }
     suspend fun setWakeChargingOnly(value: Boolean) = context.dataStore.edit { it[Keys.WAKE_CHARGING_ONLY] = value }
     suspend fun setWakeProfile(value: String) = context.dataStore.edit { it[Keys.WAKE_PROFILE] = value }
@@ -157,6 +160,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         wakeThreshold = wakeThreshold.first(),
         userName = userName.first(),
         stopListen = stopListen.first(),
+        bargeInEnabled = bargeInEnabled.first(),
         wakeScreenOnly = wakeScreenOnly.first(),
         wakeChargingOnly = wakeChargingOnly.first(),
         wakeProfile = wakeProfile.first(),
@@ -180,6 +184,7 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val wakeThreshold: Float = 0.5f,
         val userName: String = "عرفان",
         val stopListen: Boolean = true,
+        val bargeInEnabled: Boolean = true,
         val wakeScreenOnly: Boolean = false,
         val wakeChargingOnly: Boolean = false,
         val wakeProfile: String = "",

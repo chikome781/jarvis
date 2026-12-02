@@ -40,6 +40,9 @@ import ai.jarvis.core.StepOutcome
 import ai.jarvis.core.StopReason
 import ai.jarvis.core.TaskNote
 import ai.jarvis.core.Ui
+import ai.jarvis.core.voice.TurnPolicy
+import ai.jarvis.core.voice.TurnSpeech
+import ai.jarvis.core.voice.UtteranceGate
 import ai.jarvis.core.voice.VoiceIntents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +101,9 @@ class VoiceAssistantService : Service() {
     @Volatile private var stopRequestedByVoice = false
     @Volatile private var taskPaused = false
     @Volatile private var redirectCommand: String? = null
+    @Volatile private var awaitingUserReply = false
+    @Volatile private var lastVoiceTask = ""
+    @Volatile private var lastVoiceDoneAt = 0L
     /** v3.3: mic opens only after Jarvis stopped talking and the speaker tail settled. */
     private val gate = ai.jarvis.core.voice.ListenGate(settleMs = 220L)
 
@@ -297,7 +303,6 @@ class VoiceAssistantService : Service() {
                     }
                     is Listener.Result.Text -> {
                         errors = 0
-                        VoiceSession.add(true, r.text)
                         if (!handleText(r.text, snap)) return
                         lastActivity = SystemClock.elapsedRealtime()
                     }
@@ -306,7 +311,7 @@ class VoiceAssistantService : Service() {
             }
 
             // Default path: record here, Gemini transcribes + answers in one call.
-            val rec = AudioCapture.recordUtterance(startTimeoutMs = 7_000, endSilenceMs = 900, maxMs = 25_000)
+            val rec = AudioCapture.recordUtterance(startTimeoutMs = 7_000, endSilenceMs = 700, maxMs = 25_000)
             when (rec) {
                 is AudioCapture.Result.NoSpeech -> {
                     if (!continuous || SystemClock.elapsedRealtime() - lastActivity > SILENCE_END_MS) { endBySilence(); return }
@@ -322,7 +327,7 @@ class VoiceAssistantService : Service() {
                 is AudioCapture.Result.Audio -> {
                     VoiceSession.set(VoiceSession.Phase.THINKING)
                     val resp: ConverseResponse = try {
-                        app.bridge.converseAudio(rec.wav, VoiceSession.recentTurns(12), snap.locale, snap.userName)
+                        app.bridge.converseAudio(rec.wav, VoiceSession.recentTurns(6), snap.locale, snap.userName, sessionState = VoiceSession.sessionState())
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -346,12 +351,19 @@ class VoiceAssistantService : Service() {
                     }
                     unheard = 0
                     resp.lang?.takeIf { it.isNotBlank() }?.let { lastLang = it }
+                    if (VoiceIntents.isWakeName(heard)) {
+                        val dec = TurnSpeech.decide(null, lastLine = VoiceSession.lastAssistantLine(), userText = heard, persian = lastLang != "en")
+                        if (dec.speak) { VoiceSession.add(true, heard); remember("user", heard); remember("assistant", dec.text); speak(dec.text, snap) }
+                        lastActivity = SystemClock.elapsedRealtime(); continue
+                    }
+                    if (!UtteranceGate.isActionable(heard, awaitingUserReply)) continue
+                    val normHeard = VoiceIntents.normalize(heard)
+                    if (VoiceSession.isDuplicateTask(heard) || (normHeard == lastVoiceTask && SystemClock.elapsedRealtime() - lastVoiceDoneAt < 5_000L)) {
+                        if (!continuous) return; continue
+                    }
                     VoiceSession.add(true, heard)
                     lastActivity = SystemClock.elapsedRealtime()
-                    if (VoiceIntents.isStop(heard) && heard.length < 20 && !resp.isTask) {
-                        speak(t("باشه.", "OK."), snap)
-                        return
-                    }
+                    if (VoiceIntents.isStop(heard) && heard.length < 20 && !resp.isTask) return
                     if (!handleResponse(heard, resp, snap)) return
                     lastActivity = SystemClock.elapsedRealtime()
                 }
@@ -364,7 +376,19 @@ class VoiceAssistantService : Service() {
     }
 
     /** Android-recognizer path: text first, then /api/converse. */
-    private suspend fun handleText(text: String, snap: SettingsStore.Snapshot): Boolean {
+    private suspend fun handleText(text: String, snap: SettingsStore.Snapshot, alreadyLogged: Boolean = false): Boolean {
+        if (VoiceIntents.isWakeName(text)) {
+            val dec = TurnSpeech.decide(null, lastLine = VoiceSession.lastAssistantLine(), userText = text, persian = lastLang != "en")
+            if (dec.speak) {
+                if (!alreadyLogged) VoiceSession.add(true, text)
+                remember("user", text); remember("assistant", dec.text); speak(dec.text, snap)
+            }
+            return true
+        }
+        if (!UtteranceGate.isActionable(text, awaitingUserReply) && !VoiceIntents.isGoodbye(text) && !VoiceIntents.isStop(text)) return true
+        val normText = VoiceIntents.normalize(text)
+        if (VoiceSession.isDuplicateTask(text) || (normText == lastVoiceTask && SystemClock.elapsedRealtime() - lastVoiceDoneAt < 5_000L)) return snap.autoListen
+        if (!alreadyLogged) VoiceSession.add(true, text)
         if (VoiceIntents.isGoodbye(text)) {
             speak("خدانگهدار ${snap.userName}!", snap)
             return false
@@ -375,7 +399,7 @@ class VoiceAssistantService : Service() {
         }
         VoiceSession.set(VoiceSession.Phase.THINKING)
         val resp: ConverseResponse = try {
-            app.bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(12), snap.locale, snap.userName))
+            app.bridge.converse(ConverseRequest(text, VoiceSession.recentTurns(6), snap.locale, snap.userName, sessionState = VoiceSession.sessionState()))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -392,40 +416,48 @@ class VoiceAssistantService : Service() {
      */
     private suspend fun handleResponse(userText: String, resp: ConverseResponse, snap: SettingsStore.Snapshot): Boolean {
         remember("user", userText)
+        val persian = lastLang != "en"
         if (resp.endConversation) {
-            speak(resp.replyText, snap)
+            val dec = TurnSpeech.decide(resp, lastLine = VoiceSession.lastAssistantLine(), userText = userText, persian = persian)
+            val bye = if (dec.speak) dec.text else t("خدانگهدار ${snap.userName}!", "Goodbye!")
+            remember("assistant", bye)
+            speak(bye, snap)
+            awaitingUserReply = false
             return false
         }
         if (!resp.isTask) {
-            remember("assistant", resp.replyText)
-            speak(resp.replyText, snap)
-            return ai.jarvis.core.voice.TurnPolicy.keepListening(snap.autoListen, resp.replyText)
+            val dec = TurnSpeech.decide(resp, lastLine = VoiceSession.lastAssistantLine(), userText = userText, persian = persian)
+            if (dec.speak) { remember("assistant", dec.text); speak(dec.text, snap) }
+            awaitingUserReply = dec.speak && TurnPolicy.asksQuestion(dec.text)
+            return TurnPolicy.keepListening(snap.autoListen, dec.text)
         }
 
-        // A phone task: short acknowledgement, then act visibly.
-        if (resp.replyText.isNotBlank()) speak(resp.replyText, snap)
+        VoiceSession.beginTask(resp.taskGoal)
         val run = runTask(resp.taskGoal, snap)
+        VoiceSession.recordTaskOutcome(resp.taskGoal, run.result?.reason ?: StopReason.CANCELLED, run.lastStep)
         val nextCommand = redirectCommand
         redirectCommand = null
         if (!nextCommand.isNullOrBlank()) {
             remember("assistant", run.note)
             if (VoiceIntents.isGoodbye(nextCommand)) {
-                speak("خدانگهدار ${snap.userName}!", snap)
+                speak(t("خدانگهدار ${snap.userName}!", "Goodbye!"), snap)
                 return false
             }
-            return handleText(nextCommand, snap)
+            return handleText(nextCommand, snap, alreadyLogged = true)
         }
         val result = run.result
-        val spoken = describeResult(result, snap)
-        // v3.2: the reply plus a compact note of the steps (also when the user
-        // stopped it), so the next /api/converse call knows what happened.
-        remember("assistant", spoken + "\n" + run.note)
-        speak(spoken, snap)
-        // pause_for_user (OTP / final pay): the screen is the user's now; a
-        // listening mic would only get in the way.
-        if (result?.pausedForUser == true) return false
+        if (result?.reason == StopReason.DONE) {
+            lastVoiceTask = VoiceIntents.normalize(userText)
+            lastVoiceDoneAt = SystemClock.elapsedRealtime()
+        }
+        val dec = TurnSpeech.decide(resp, result, lastLine = VoiceSession.lastAssistantLine(), userText = userText, persian = persian)
+        val prefix = if (dec.speak) dec.text + "\n" else ""
+        remember("assistant", prefix + run.note)
+        if (dec.speak) speak(dec.text, snap)
+        if (result?.pausedForUser == true) { awaitingUserReply = false; return false }
         val waiting = result?.reason == StopReason.NEEDS_USER
-        return ai.jarvis.core.voice.TurnPolicy.keepListening(snap.autoListen, spoken, waitingForUser = waiting)
+        awaitingUserReply = waiting || (dec.speak && TurnPolicy.asksQuestion(dec.text))
+        return TurnPolicy.keepListening(snap.autoListen, dec.text, waitingForUser = waiting)
     }
 
     /** A local phrase in the language the user is speaking. */
@@ -445,13 +477,10 @@ class VoiceAssistantService : Service() {
 
     // --------------------------------------------------------------------- task
 
-    /** v3.2: the run's result (null when the user stopped it) and the history note of its steps. */
-    private class TaskRun(val result: RunResult?, val note: String)
+    private class TaskRun(val result: RunResult?, val note: String, val lastStep: String? = null)
 
     private suspend fun waitWhilePaused() {
-        while (taskPaused && conversationJob?.isActive == true) {
-            delay(80)
-        }
+        while (taskPaused && conversationJob?.isActive == true) { delay(80) }
     }
 
     private suspend fun runTask(goal: String, snap: SettingsStore.Snapshot): TaskRun = coroutineScope {
@@ -475,9 +504,7 @@ class VoiceAssistantService : Service() {
             }
         }
         val ui = object : Ui {
-            override suspend fun say(text: String) {
-                VoiceSession.set(VoiceSession.Phase.ACTING, text)
-            }
+            override suspend fun say(text: String) { VoiceSession.set(VoiceSession.Phase.ACTING, text) }
             override suspend fun askUser(question: String, options: List<String>, secret: Boolean): String? {
                 if (secret) {
                     speak(t("این یکی رو باید خودت روی صفحه وارد کنی.", "You need to enter this one on the screen yourself."), snap)
@@ -494,38 +521,27 @@ class VoiceAssistantService : Service() {
             }
         }
 
-        val loop = AgentLoop(
-            planner = app.bridge,
-            device = device,
-            ui = ui,
-            maxIterations = snap.maxIterations,
-            pauseCheck = { waitWhilePaused() },
-        )
-        val work = async { loop.run(goal, VoiceSession.recentTurns(12), snap.locale) }
+        val loop = AgentLoop(planner = app.bridge, device = device, ui = ui, maxIterations = snap.maxIterations, pauseCheck = { waitWhilePaused() })
+        val work = async { loop.run(goal, VoiceSession.recentTurns(6), snap.locale) }
         taskJob = work
-        if (snap.stopListen) startStopWatcher(snap)
+        if (snap.stopListen || snap.bargeInEnabled) startStopWatcher(snap)
         val result = try {
             work.await()
         } catch (e: CancellationException) {
-            coroutineContext.ensureActive() // the whole conversation was cancelled → propagate
-            null // only the task was stopped («وایسا» / notification)
+            coroutineContext.ensureActive()
+            null
         } finally {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                stopWatcher?.cancelAndJoin()
-            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopWatcher?.cancelAndJoin() }
             stopWatcher = null
             taskJob = null
             taskPaused = false
         }
+        val outcomes = result?.outcomes ?: loop.stepLog
+        val lastStep = outcomes.lastOrNull()?.step?.let { TaskNote.label(it) }
         val note = if (result != null) TaskNote.format(goal, result) else TaskNote.format(goal, loop.stepLog, null)
-        TaskRun(result, note)
+        TaskRun(result, note, lastStep)
     }
 
-    /**
-     * While a task runs: listen for «بسه / وایسا» and cancel it. v3.1: short
-     * in-app recordings (only when someone actually speaks) checked locally
-     * after server transcription; no recognizer beeps.
-     */
     private fun startStopWatcher(snap: SettingsStore.Snapshot) {
         stopWatcher?.cancel()
         stopWatcher = scope.launch {
@@ -535,19 +551,17 @@ class VoiceAssistantService : Service() {
                 while (isActive && taskJob?.isActive == true) {
                     if (snap.sttEngine == "android") {
                         when (val r = listener.listenOnce(snap.locale, silenceMs = 700, onPartial = { p ->
-                            if (VoiceIntents.isStop(p)) { stopRequestedByVoice = true; taskJob?.cancel() }
+                            if (snap.stopListen && VoiceIntents.isStop(p)) { stopRequestedByVoice = true; taskJob?.cancel() }
                         })) {
                             is Listener.Result.Text -> {
                                 val text = r.text.trim()
-                                if (text.isNotEmpty()) {
-                                    VoiceSession.add(true, text)
-                                    if (VoiceIntents.isStop(text) || VoiceIntents.isGoodbye(text)) {
-                                        stopRequestedByVoice = true
-                                        taskJob?.cancel()
-                                    } else {
-                                        redirectCommand = text
-                                        stopRequestedByVoice = true
-                                        taskJob?.cancel()
+                                when {
+                                    text.isEmpty() || VoiceIntents.isWakeName(text) -> Unit
+                                    (snap.stopListen && VoiceIntents.isStop(text)) || VoiceIntents.isGoodbye(text) -> {
+                                        VoiceSession.add(true, text); stopRequestedByVoice = true; taskJob?.cancel()
+                                    }
+                                    snap.bargeInEnabled && UtteranceGate.isActionable(text) -> {
+                                        VoiceSession.add(true, text); redirectCommand = text; stopRequestedByVoice = true; taskJob?.cancel()
                                     }
                                 }
                             }
@@ -560,31 +574,27 @@ class VoiceAssistantService : Service() {
                         startTimeoutMs = 60_000,
                         endSilenceMs = 380,
                         maxMs = 5_000,
-                        onSpeechStart = { taskPaused = true },
+                        onSpeechStart = {
+                            if (TurnSpeech.BargeInPolicy.onSpeechOnset(snap.bargeInEnabled, snap.stopListen) == TurnSpeech.BargeInAction.STOP_VOICE) {
+                                speaker.stop(); taskPaused = true
+                            }
+                        },
                     )) {
                         is AudioCapture.Result.Audio -> {
                             val text = runCatching { app.bridge.stt(r.wav).transcript }.getOrDefault("").trim()
-                            if (text.isNotEmpty()) {
-                                VoiceSession.add(true, text)
-                                if (VoiceIntents.isStop(text) || VoiceIntents.isGoodbye(text)) {
-                                    stopRequestedByVoice = true
-                                    taskJob?.cancel()
-                                } else {
-                                    redirectCommand = text
-                                    stopRequestedByVoice = true
-                                    taskJob?.cancel()
+                            when {
+                                text.isEmpty() || VoiceIntents.isWakeName(text) -> taskPaused = false
+                                (snap.stopListen && VoiceIntents.isStop(text)) || VoiceIntents.isGoodbye(text) -> {
+                                    VoiceSession.add(true, text); stopRequestedByVoice = true; taskJob?.cancel()
                                 }
-                            } else {
-                                taskPaused = false
+                                snap.bargeInEnabled && UtteranceGate.isActionable(text) -> {
+                                    VoiceSession.add(true, text); redirectCommand = text; stopRequestedByVoice = true; taskJob?.cancel()
+                                }
+                                else -> taskPaused = false
                             }
                         }
-                        is AudioCapture.Result.Error -> {
-                            taskPaused = false
-                            delay(600)
-                        }
-                        is AudioCapture.Result.NoSpeech -> {
-                            taskPaused = false
-                        }
+                        is AudioCapture.Result.Error -> { taskPaused = false; delay(600) }
+                        is AudioCapture.Result.NoSpeech -> taskPaused = false
                     }
                 }
             } finally {
@@ -621,7 +631,7 @@ class VoiceAssistantService : Service() {
             }
             return null
         } finally {
-            if (snap.stopListen && taskJob?.isActive == true) startStopWatcher(snap)
+            if ((snap.stopListen || snap.bargeInEnabled) && taskJob?.isActive == true) startStopWatcher(snap)
             VoiceSession.set(VoiceSession.Phase.ACTING, t("ادامه…", "Continuing…"))
         }
     }

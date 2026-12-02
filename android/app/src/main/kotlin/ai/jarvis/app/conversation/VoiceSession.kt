@@ -76,6 +76,11 @@ object VoiceSession {
 
     /** The shared model history (typed chat and voice), oldest first. */
     fun recentTurns(n: Int = 12): List<ai.jarvis.core.Turn> = store?.recentTurns(n).orEmpty()
+    fun lastAssistantLine(): String? = _lines.value.lastOrNull { it.kind == Kind.JARVIS }?.text
+    fun sessionState(): ai.jarvis.core.SessionState = store?.sessionState ?: ai.jarvis.core.SessionState()
+    fun beginTask(goal: String) { store?.beginTask(goal) }
+    fun recordTaskOutcome(goal: String, reason: ai.jarvis.core.StopReason?, lastStep: String? = null) { store?.recordTaskOutcome(goal, reason, lastStep) }
+    fun isDuplicateTask(goal: String, windowMs: Long = 5_000L): Boolean = store?.isDuplicateTask(goal, windowMs) == true
 
     fun clearLines() { _lines.value = emptyList(); store?.clear() }
     fun error(msg: String?) { _error.value = msg }

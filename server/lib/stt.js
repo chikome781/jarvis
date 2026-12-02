@@ -8,7 +8,7 @@
  * transcribe AND answer in one call (converse with audio), which saves a
  * round trip.
  */
-import { conversePrompt } from './converse.js';
+import { conversePrompt, normalizeSessionState } from './converse.js';
 
 export const MAX_AUDIO_B64 = 3_000_000; // ~2.2 MB of WAV ≈ 70 s at 16 kHz mono
 const AUDIO_MIMES = new Set(['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/l16', 'audio/pcm', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/3gpp', 'audio/amr']);
@@ -62,11 +62,13 @@ ${HEARING_RULES}
 Answer with JSON only: {"transcript": string, "lang": "fa"|"en"|"mixed"|"", "reply_text": string, "intent": "chat"|"task", "task_goal": string, "end_conversation": boolean}`;
 }
 
-export function converseAudioUser({ history }) {
-  const parts = [];
-  if (history.length) {
+export function converseAudioUser({ history = [], sessionState = null }) {
+  const recent = Array.isArray(history) ? history.slice(-6) : [];
+  const state = normalizeSessionState(sessionState, history);
+  const parts = ['## Session state', JSON.stringify(state), ''];
+  if (recent.length) {
     parts.push('## Conversation so far');
-    for (const t of history) parts.push(`${t.role === 'user' ? 'User' : 'Jarvis'}: ${t.content}`);
+    for (const t of recent) parts.push(`${t.role === 'user' ? 'User' : 'Jarvis'}: ${t.content}`);
     parts.push('');
   }
   parts.push('## The user just said (attached audio). Transcribe it, then answer as Jarvis.');

@@ -52,7 +52,7 @@ class TaskMemoryTest {
         )
         val note = TaskNote.format("تنظیمات رو باز کن و برو پایین", outs, null)
         assertEquals(
-            "[task: تنظیمات رو باز کن و برو پایین] steps: open_app(Settings) ok; scroll(down) FAILED (no effect) x3; stopped by user",
+            "[task: تنظیمات رو باز کن و برو پایین] steps: open_app(Settings) ok; scroll(down) FAILED (no effect) x3; [ABANDONED] stopped by user",
             note,
         )
     }
@@ -176,6 +176,6 @@ class TaskMemoryTest {
         val loop = AgentLoop(planner, dev, QuietUi())
         assertFailsWith<CancellationException> { loop.run("x") }
         val note = TaskNote.format("x", loop.stepLog, null)
-        assertEquals("[task: x] steps: open_app(Settings) ok; stopped by user", note)
+        assertEquals("[task: x] steps: open_app(Settings) ok; [ABANDONED] stopped by user", note)
     }
 }

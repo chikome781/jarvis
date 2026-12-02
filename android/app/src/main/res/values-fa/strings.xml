@@ -140,4 +140,6 @@
     <string name="notif_end">پایان</string>
     <string name="notif_wake_off">خاموش کردن Hey Jarvis</string>
     <string name="assist_label">Jarvis</string>
+    <string name="barge_in">قطع کردن با شروع حرف زدن</string>
+    <string name="barge_in_sub">با شروع صحبت شما، صدا و کار موقتاً متوقف می‌شود</string>
 </resources>

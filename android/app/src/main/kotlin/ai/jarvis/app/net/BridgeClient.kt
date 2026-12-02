@@ -103,11 +103,11 @@ class BridgeClient(private val settings: SettingsProvider) : Planner, Conversant
      * v3.1: one spoken turn from recorded audio — the server transcribes
      * (Persian-first) and answers in the same call.
      */
-    suspend fun converseAudio(wav: ByteArray, history: List<ai.jarvis.core.Turn>, locale: String, userName: String): ConverseResponse =
+    suspend fun converseAudio(wav: ByteArray, history: List<ai.jarvis.core.Turn>, locale: String, userName: String, sessionState: ai.jarvis.core.SessionState? = null): ConverseResponse =
         converse(
             ConverseRequest(
                 utterance = "", history = history, locale = locale, userName = userName,
-                audio = java.util.Base64.getEncoder().encodeToString(wav), audioMime = "audio/wav",
+                audio = java.util.Base64.getEncoder().encodeToString(wav), audioMime = "audio/wav", sessionState = sessionState,
             ),
         )
 

@@ -32,11 +32,14 @@ class ScreenController(
     fun read(): StepOutcome {
         val b = bridge ?: return notConnected()
         val r = b.readScreenRendered()
-        return if (r.text.startsWith("SCREEN_UNAVAILABLE")) {
-            StepOutcome(Step("read_screen"), false, r.text)
-        } else {
-            StepOutcome(Step("read_screen"), true, data = r.text, alert = r.alert)
-        }
+        if (r.text.startsWith("SCREEN_UNAVAILABLE")) return StepOutcome(Step("read_screen"), false, r.text)
+        val wins = b.snapshotWindows()
+        val pkg = AccessibilityBridge.foregroundPackage().orEmpty().lowercase()
+        val recentsNote = if (pkg.contains("launcher") || r.text.contains("recents", true) || r.text.contains("Close all", true) || r.text.contains("بستن همه")) {
+            val empty = ai.jarvis.core.ScreenActions.verifiedEmpty(wins.mapNotNull { it.root })
+            "\n[RECENTS_EMPTY: $empty]"
+        } else ""
+        return StepOutcome(Step("read_screen"), true, data = r.text + recentsNote, alert = r.alert)
     }
 
     fun captureJpegBase64(maxWidth: Int = 1080, quality: Int = 45): String? {

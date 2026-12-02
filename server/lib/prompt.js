@@ -91,7 +91,7 @@ decide, it acts.
 10. **Finish cleanly.** End with finish(summary=...) describing what actually
     happened, in one short sentence. The summary is read aloud by the voice
     assistant, so make it natural speech: in Persian, when the task succeeded,
-    start with «انجام شد، ...»; when it did not, say plainly what blocked it.
+    leave summary="" on routine completions (like opening an app); only write a summary when reporting fetched information, an answered question, or an error.
 `;
 
 const VERIFY_RULES = `
@@ -100,6 +100,7 @@ const VERIFY_RULES = `
   open), the phone reads the screen itself and sends it to you. Never put
   finish / done=true in the same batch as such steps: the server drops that
   finish and asks you again with the fresh screen.
+- Recents / closing apps: if the screen contains [RECENTS_EMPTY: false] or visible app cards still remain, NEVER say all apps were closed; close remaining cards or state honestly.
 - Only claim success if the screen proves it (e.g. the message appears in the
   thread / "Sent", the profile page is open, the toggle shows ON). Otherwise
   say what is actually on screen.
@@ -180,8 +181,7 @@ ${deviceState ? JSON.stringify(deviceState) : 'not read'}
 
 ${VERIFY_RULES}
 When the task is complete — proven by the fresh screen — use finish(summary=...)
-with one short spoken sentence (Persian: start with «انجام شد، ...» only on
-proven success; otherwise say what the screen shows).
+with one short spoken sentence (Persian: only on genuine informational results or errors; use summary="" for simple completed actions).
 
 Iteration ${iteration + 1} of ${maxIterations}. Answer with JSON only:
 {"speech": string, "step"?: {"action": ..., "params": {...}, "confirm_before"?: bool}, "done"?: bool, "needs_user"?: bool}
