@@ -17,10 +17,12 @@ class SpeechPolicyCoverageTest {
     @Test
     fun `every ConverseResponse consumer routes speech through TurnSpeech`() {
         val root = appSrcDir()
-        val consumers = root.walkTopDown().filter {
-            it.isFile && it.extension == "kt" && it.name != "BridgeClient.kt" && it.readText().contains("ConverseResponse")
+        val consumers = root.walkTopDown().filter { f ->
+            if (!f.isFile || f.extension != "kt" || f.name == "BridgeClient.kt") return@filter false
+            val t = f.readText()
+            t.contains("ConverseResponse") || t.contains(".converse(") || t.contains(".converseAudio(")
         }.toList()
-        assertTrue("Expected at least 2 ConverseResponse consumers", consumers.size >= 2)
+        assertTrue("Expected at least 2 ConverseResponse consumers, found ${consumers.map { it.name }}", consumers.size >= 2)
         for (file in consumers) {
             val txt = file.readText()
             assertTrue("${file.name} must call TurnSpeech.decide", txt.contains("TurnSpeech.decide("))
