@@ -35,10 +35,18 @@ android {
 
         // Personal build defaults (gradle -Pjarvis.serverUrl=... -Pjarvis.deviceToken=...).
         // Empty by default; the user can always change them in Settings.
-        val jarvisServer = (project.findProperty("jarvis.serverUrl") as String?) ?: ""
-        val jarvisToken = (project.findProperty("jarvis.deviceToken") as String?) ?: ""
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$jarvisServer\"")
-        buildConfigField("String", "DEFAULT_DEVICE_TOKEN", "\"$jarvisToken\"")
+        val jarvisServer = ((project.findProperty("jarvis.serverUrl") as String?)
+            ?: System.getenv("JARVIS_SERVER_URL"))
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "https://jarvis-relay-azure.vercel.app"
+        val jarvisToken = ((project.findProperty("jarvis.deviceToken") as String?)
+            ?: System.getenv("JARVIS_DEVICE_TOKEN"))
+            ?.trim()
+            ?: ""
+        fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"${esc(jarvisServer)}\"")
+        buildConfigField("String", "DEFAULT_DEVICE_TOKEN", "\"${esc(jarvisToken)}\"")
     }
 
     buildTypes {

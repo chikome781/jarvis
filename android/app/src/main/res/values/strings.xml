@@ -109,8 +109,8 @@
     <string name="open">Open</string>
     <string name="language">App language</string>
     <string name="language_note">Only the app\'s text. Jarvis always answers in the language you speak.</string>
-    <string name="advanced_page">Server &amp; AI</string>
-    <string name="advanced_page_sub">Relay URL, device token, model</string>
+    <string name="advanced_page">AI &amp; connection</string>
+    <string name="advanced_page_sub">Provider, API key, model &amp; test</string>
     <string name="server">Server</string>
     <string name="server_url">Server URL</string>
     <string name="device_token">Device token</string>

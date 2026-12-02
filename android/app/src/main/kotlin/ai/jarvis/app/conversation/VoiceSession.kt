@@ -47,6 +47,11 @@ object VoiceSession {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _speechLevel = MutableStateFlow(0f)
+    val speechLevel: StateFlow<Float> = _speechLevel.asStateFlow()
+
+    fun setSpeechLevel(level: Float) { _speechLevel.value = level.coerceIn(0f, 1f) }
+
     /** True while an assistant overlay (side key / assist gesture) is showing. */
     val overlayVisible = MutableStateFlow(false)
 

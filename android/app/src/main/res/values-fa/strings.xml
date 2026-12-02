@@ -109,8 +109,8 @@
     <string name="open">باز کردن</string>
     <string name="language">زبان برنامه</string>
     <string name="language_note">فقط متن برنامه. Jarvis همیشه به زبانی که حرف می‌زنی جواب می‌دهد.</string>
-    <string name="advanced_page">سرور و هوش مصنوعی</string>
-    <string name="advanced_page_sub">آدرس سرور، توکن دستگاه، مدل</string>
+    <string name="advanced_page">هوش مصنوعی و اتصال</string>
+    <string name="advanced_page_sub">کلید API، مدل، ارائه‌دهنده و تست اتصال</string>
     <string name="server">سرور</string>
     <string name="server_url">آدرس سرور</string>
     <string name="device_token">توکن دستگاه</string>

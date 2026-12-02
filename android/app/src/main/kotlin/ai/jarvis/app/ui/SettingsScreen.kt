@@ -93,19 +93,22 @@ fun SettingsScreen(startPage: String, onBack: () -> Unit, onRequestPermissions: 
 
 @Composable
 fun PageScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    val cs = MaterialTheme.colorScheme
+    Surface(color = cs.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
                 Text(title, style = MaterialTheme.typography.titleMedium)
             }
+            HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant)
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 content = {
+                    Spacer(Modifier.height(4.dp))
                     content()
                     Spacer(Modifier.height(24.dp))
                     Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
@@ -121,7 +124,7 @@ fun Section(text: String) {
         text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp, start = 2.dp),
     )
 }
 
@@ -132,17 +135,26 @@ fun Note(text: String) {
 
 @Composable
 fun NavRow(title: String, subtitle: String? = null, badge: Int = 0, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        color = cs.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+            }
+            if (badge > 0) Badge(containerColor = cs.tertiary) { Text("$badge") }
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
         }
-        if (badge > 0) Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("$badge") }
-        Spacer(Modifier.width(8.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -190,7 +202,6 @@ private fun HomePage(onBack: () -> Unit, open: (String) -> Unit) {
             stringResource(R.string.assistant_page),
             if (setup.defaultAssistant) stringResource(R.string.assistant_is_default) else stringResource(R.string.assistant_not_default),
         ) { open("assistant") }
-        HorizontalDivider()
         NavRow(stringResource(R.string.voice_page), stringResource(R.string.voice_page_sub)) { open("voice") }
         Section(stringResource(R.string.sec_permissions))
         NavRow(
@@ -450,7 +461,7 @@ private fun AdvancedPage(onBack: () -> Unit) {
     val app = context.applicationContext as JarvisApp
     val s = app.settings
     val scope = rememberCoroutineScope()
-    var serverUrl by remember { mutableStateOf("") }
+    val tokenLocked = ai.jarvis.app.data.SettingsStore.hasLockedToken
     var token by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf("gemini") }
     var key by remember { mutableStateOf("") }
@@ -458,19 +469,17 @@ private fun AdvancedPage(onBack: () -> Unit) {
     var result by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         val snap = s.snapshot()
-        serverUrl = snap.serverUrl; token = snap.deviceToken; provider = snap.aiProvider; key = snap.aiKey; model = snap.aiModel
+        token = snap.deviceToken; provider = snap.aiProvider; key = snap.aiKey; model = snap.aiModel
     }
     PageScaffold(stringResource(R.string.advanced_page), onBack) {
-        Section(stringResource(R.string.server))
-        OutlinedTextField(
-            serverUrl, { serverUrl = it }, label = { Text(stringResource(R.string.server_url)) }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-        )
-        OutlinedTextField(
-            token, { token = it }, label = { Text(stringResource(R.string.device_token)) }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        )
+        if (!tokenLocked) {
+            Section(stringResource(R.string.server))
+            OutlinedTextField(
+                token, { token = it }, label = { Text(stringResource(R.string.device_token)) }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+        }
         Section(stringResource(R.string.ai_brain))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("gemini" to "Gemini", "openai" to "OpenAI", "openrouter" to "OpenRouter").forEach { (id, label) ->
@@ -488,13 +497,15 @@ private fun AdvancedPage(onBack: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch {
-                    s.setServerUrl(serverUrl); s.setDeviceToken(token); s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
+                    if (!tokenLocked) s.setDeviceToken(token)
+                    s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
                     result = context.getString(R.string.saved)
                 }
             }) { Text(stringResource(R.string.save)) }
             OutlinedButton(onClick = {
                 scope.launch {
-                    s.setServerUrl(serverUrl); s.setDeviceToken(token); s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
+                    if (!tokenLocked) s.setDeviceToken(token)
+                    s.setAiProvider(provider); s.setAiKey(key); s.setAiModel(model)
                     result = context.getString(R.string.checking)
                     result = app.bridge.health().message
                 }

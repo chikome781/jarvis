@@ -2,6 +2,7 @@ package ai.jarvis.app.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -12,50 +13,60 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import ai.jarvis.app.access.AccessibilityBridge
+import ai.jarvis.app.conversation.VoiceSession
+import ai.jarvis.app.voice.AudioCapture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
-/**
- * The small floating status pill (v3.0): «🎙 گوش می‌دم…», «در حال فکر…»,
- * «مرحله ۳: زدن «سفارش»» — so the user can watch a hands-free task.
- *
- * Drawn through the accessibility service as TYPE_ACCESSIBILITY_OVERLAY, which
- * needs no extra permission; falls back to a normal app overlay when the
- * "display over other apps" permission was granted, and to nothing (the
- * notification still shows the state) otherwise.
- *
- * It is NOT touchable and NOT focusable: taps and gestures the agent injects
- * pass straight through it, and it never becomes the "active window" that
- * read_screen reads.
- */
 object StatusOverlay {
 
     private val main = Handler(Looper.getMainLooper())
-    private var view: TextView? = null
+    private var container: FrameLayout? = null
+    private var avatar: JarvisAvatarView? = null
+    private var label: TextView? = null
+    private var bgDrawable: GradientDrawable? = null
     private var wm: WindowManager? = null
+    private var scope: CoroutineScope? = null
+    private var strokePx: Int = 2
 
-    /** v3.1: set by MainActivity — no pill on top of Jarvis's own screen. */
     @Volatile var appVisible: Boolean = false
-        set(value) { field = value; update(ai.jarvis.app.conversation.VoiceSession.state.value) }
+        set(value) { field = value; update(VoiceSession.state.value) }
 
-    /**
-     * v3.1: shows the pill only when it helps — a conversation or task is
-     * running AND neither the Jarvis app nor the assistant overlay is on screen.
-     */
-    fun update(s: ai.jarvis.app.conversation.VoiceSession.State) {
-        val overlay = ai.jarvis.app.conversation.VoiceSession.overlayVisible.value
+    fun update(s: VoiceSession.State) {
+        val overlay = VoiceSession.overlayVisible.value
         if (!s.phase.active || appVisible || overlay) hide()
-        else show(ai.jarvis.app.conversation.VoiceSession.describe(s))
+        else show(VoiceSession.describe(s), s.phase)
     }
 
-    fun show(text: String) = main.post { showNow(text) }
+    fun show(text: String, phase: VoiceSession.Phase = VoiceSession.Phase.OFF) = main.post { showNow(text, phase) }
 
     fun hide() = main.post { hideNow() }
 
-    private fun showNow(text: String) {
-        val existing = view
-        if (existing != null) { existing.text = text; return }
+    private fun accentFor(phase: VoiceSession.Phase): Int = when (phase) {
+        VoiceSession.Phase.LISTENING -> Color.rgb(56, 242, 255)
+        VoiceSession.Phase.THINKING -> Color.rgb(158, 134, 255)
+        VoiceSession.Phase.ACTING -> Color.rgb(245, 183, 79)
+        else -> Color.rgb(79, 156, 255)
+    }
+
+    private fun showNow(text: String, phase: VoiceSession.Phase) {
+        val accent = accentFor(phase)
+        val borderColor = Color.argb(135, Color.red(accent), Color.green(accent), Color.blue(accent))
+        if (container != null) {
+            label?.text = text
+            bgDrawable?.setStroke(strokePx, borderColor)
+            return
+        }
         val bridge = AccessibilityBridge.instance
         val ctx: Context
         val type: Int
@@ -69,58 +80,98 @@ object StatusOverlay {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics).toInt() }
+        strokePx = maxOf(1, dp(1f))
+        val radius = dp(18f).toFloat()
+        val cardW = dp(104f)
+        val cardH = dp(128f)
+
+        val bg = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(Color.BLACK)
+            setStroke(strokePx, borderColor)
+        }
+
+        val av = JarvisAvatarView(ctx).apply {
+            updateState(phase, AudioCapture.level.value, VoiceSession.speechLevel.value)
+        }
+
         val tv = TextView(ctx).apply {
             this.text = text
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.rgb(228, 240, 252))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.62f).toInt()
-            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
-            compoundDrawablePadding = dp(6f)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.rgb(124, 160, 255))
-                    setSize(dp(7f), dp(7f))
-                }, null, null, null,
-            )
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14f).toFloat()
-                setColor(Color.argb(225, 24, 26, 32))
-            }
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            setPadding(dp(6f), dp(3f), dp(6f), dp(4f))
+            setBackgroundColor(Color.argb(185, 5, 8, 14))
         }
+
+        val root = FrameLayout(ctx).apply {
+            background = bg
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            clipToOutline = true
+            elevation = dp(10f).toFloat()
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(av, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(
+                tv,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
+            )
+        }
+
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardW,
+            cardH,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // Just below the status bar, so it never covers the clock/icons or
-            // an app's title bar for long (a single compact line).
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(10f)
             val sb = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
-            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(28f)) + dp(4f)
-            alpha = 0.95f
+            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(28f)) + dp(8f)
         }
+
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         try {
-            manager.addView(tv, lp)
-            view = tv
+            manager.addView(root, lp)
+            container = root
+            avatar = av
+            label = tv
+            bgDrawable = bg
             wm = manager
+            scope?.cancel()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
+                s.launch {
+                    combine(VoiceSession.state, AudioCapture.level, VoiceSession.speechLevel) { st, listen, speech ->
+                        Triple(st, listen, speech)
+                    }.collect { (st, listen, speech) ->
+                        avatar?.updateState(st.phase, listen, speech)
+                        label?.text = VoiceSession.describe(st)
+                        val ac = accentFor(st.phase)
+                        bgDrawable?.setStroke(strokePx, Color.argb(135, Color.red(ac), Color.green(ac), Color.blue(ac)))
+                    }
+                }
+            }
         } catch (_: Exception) {
-            // No overlay permission / service gone: the notification is enough.
         }
     }
 
     private fun hideNow() {
-        val v = view ?: return
+        scope?.cancel()
+        scope = null
+        val v = container ?: return
         runCatching { wm?.removeView(v) }
-        view = null
+        container = null
+        avatar = null
+        label = null
+        bgDrawable = null
         wm = null
     }
 }

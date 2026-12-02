@@ -3,15 +3,26 @@ package ai.jarvis.app.voice
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import ai.jarvis.app.conversation.VoiceSession
 import ai.jarvis.app.data.SettingsStore
 import ai.jarvis.app.net.BridgeClient
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,28 +30,22 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 
-/**
- * Speech output for the hands-free conversation (v3.0).
- *
- * Choice of engine, in order:
- *   1. Android TextToSpeech, when the phone has a Persian voice installed
- *      (Samsung's engine has none; Google's engine may, depending on version).
- *   2. Otherwise the relay's /api/tts (Gemini TTS) — natural Persian, needs
- *      internet, ~1-3 s latency per sentence.
- * The user can force either one in Settings ("auto" / "android" / "server").
- *
- * [speak] suspends until the audio has finished playing, so the conversation
- * can start listening only after Jarvis stops talking (no self-hearing).
- */
 class Speaker(private val context: Context, private val bridge: BridgeClient) {
 
     private var tts: TextToSpeech? = null
     private val ttsReady = CompletableDeferred<Boolean>()
     private var player: MediaPlayer? = null
+    private var visualizer: Visualizer? = null
+    private var lipJob: Job? = null
     private var pendingTts: CompletableDeferred<Unit>? = null
+    private val lipScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile private var lastRangePulseAt = 0L
+    @Volatile private var rangeLevel = 0f
 
-    /** What was decided for this phone, for the Settings screen. */
     @Volatile var lastEngine: String = "?"
         private set
 
@@ -50,15 +55,32 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { pendingTts?.complete(Unit) }
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                lastRangePulseAt = SystemClock.elapsedRealtime()
+                val wordLen = (end - start).coerceIn(1, 10)
+                rangeLevel = (0.48f + wordLen * 0.05f).coerceAtMost(0.95f)
+                VoiceSession.setSpeechLevel(rangeLevel)
+            }
+            override fun onDone(utteranceId: String?) {
+                VoiceSession.setSpeechLevel(0f)
+                pendingTts?.complete(Unit)
+            }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { pendingTts?.complete(Unit) }
-            override fun onError(utteranceId: String?, errorCode: Int) { pendingTts?.complete(Unit) }
-            override fun onStop(utteranceId: String?, interrupted: Boolean) { pendingTts?.complete(Unit) }
+            override fun onError(utteranceId: String?) {
+                VoiceSession.setSpeechLevel(0f)
+                pendingTts?.complete(Unit)
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                VoiceSession.setSpeechLevel(0f)
+                pendingTts?.complete(Unit)
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                VoiceSession.setSpeechLevel(0f)
+                pendingTts?.complete(Unit)
+            }
         })
     }
 
-    /** True when Android's own TTS can speak [localeTag] offline/locally. */
     suspend fun androidVoiceAvailable(localeTag: String): Boolean {
         val ok = withTimeoutOrNull(4000) { ttsReady.await() } ?: false
         if (!ok) return false
@@ -66,14 +88,12 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         val locale = Locale.forLanguageTag(localeTag)
         val avail = runCatching { engine.isLanguageAvailable(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
         if (avail < TextToSpeech.LANG_AVAILABLE) return false
-        // A voice that is listed but not downloaded says "notInstalled".
         val voices = runCatching { engine.voices }.getOrNull().orEmpty()
         val match = voices.filter { it.locale.language == locale.language }
         if (voices.isNotEmpty() && match.isEmpty()) return false
         return match.isEmpty() || match.any { !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
     }
 
-    /** Speaks [text] and returns when it has finished (or failed). */
     suspend fun speak(text: String, snap: SettingsStore.Snapshot) {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -97,8 +117,6 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
             false
         }
         if (!ok) {
-            // Last resort: whatever voice the phone has. Better than silence;
-            // the overlay still shows the text.
             lastEngine = "android-fallback"
             speakAndroid(clean, snap.locale)
         }
@@ -110,18 +128,36 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         if (!ok || engine == null) return
         val done = CompletableDeferred<Unit>()
         pendingTts = done
-        withContext(Dispatchers.Main) {
-            engine.language = Locale.forLanguageTag(localeTag)
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        lastRangePulseAt = 0L
+        rangeLevel = 0f
+        val tracker = lipScope.launch {
+            val t0 = SystemClock.elapsedRealtime()
+            while (isActive && !done.isCompleted) {
+                val now = SystemClock.elapsedRealtime()
+                val level = if (now - lastRangePulseAt < 280L) {
+                    val decay = 1f - ((now - lastRangePulseAt) / 280f)
+                    (rangeLevel * (0.35f + 0.65f * decay)).coerceIn(0f, 1f)
+                } else {
+                    val s = (now - t0) / 1000.0
+                    val syllable = abs(sin(s * 11.5)) * 0.62 + abs(sin(s * 4.7)) * 0.25
+                    (0.18 + syllable * 0.72).toFloat().coerceIn(0f, 0.9f)
+                }
+                VoiceSession.setSpeechLevel(level)
+                delay(45)
+            }
         }
-        // Never hang the conversation on a lost callback.
-        withTimeoutOrNull(60_000L + text.length * 150L) { done.await() }
+        try {
+            withContext(Dispatchers.Main) {
+                engine.language = Locale.forLanguageTag(localeTag)
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+            }
+            withTimeoutOrNull(60_000L + text.length * 150L) { done.await() }
+        } finally {
+            tracker.cancel()
+            VoiceSession.setSpeechLevel(0f)
+        }
     }
 
-    /**
-     * Server speech, sentence-chunked so a long answer starts playing after
-     * the first sentence; the next chunk is fetched while the current plays.
-     */
     private suspend fun speakServer(text: String, snap: SettingsStore.Snapshot): Boolean = coroutineScope {
         val chunks = chunk(text, 600)
         var next = async(Dispatchers.IO) { bridge.tts(chunks[0], snap.ttsVoice, snap.locale) }
@@ -138,7 +174,6 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         true
     }
 
-    /** Plays a bundled raw resource (the instant «بله عرفان!» greeting). */
     suspend fun playRaw(resId: Int) {
         val afd = context.resources.openRawResourceFd(resId) ?: return
         play { mp -> mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length); afd.close() }
@@ -151,6 +186,7 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         suspendCancellableCoroutine { cont ->
             val mp = MediaPlayer()
             player = mp
+            var lastVisMs = 0L
             try {
                 mp.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -161,7 +197,50 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
                 setSource(mp)
                 mp.setOnCompletionListener { if (cont.isActive) cont.resume(Unit); release(mp) }
                 mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); release(mp); true }
-                mp.setOnPreparedListener { it.start() }
+                mp.setOnPreparedListener { ready ->
+                    ready.start()
+                    runCatching {
+                        val size = Visualizer.getCaptureSizeRange()[0].coerceIn(128, 512)
+                        visualizer = Visualizer(ready.audioSessionId).apply {
+                            captureSize = size
+                            setDataCaptureListener(
+                                object : Visualizer.OnDataCaptureListener {
+                                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                                        if (waveform == null || waveform.isEmpty()) return
+                                        var sumSq = 0.0
+                                        for (b in waveform) {
+                                            val s = ((b.toInt() and 0xFF) - 128) / 128.0
+                                            sumSq += s * s
+                                        }
+                                        val rms = sqrt(sumSq / waveform.size).toFloat()
+                                        val level = ((rms - 0.018f) * 4.5f).coerceIn(0f, 1f)
+                                        if (level > 0.02f) lastVisMs = SystemClock.elapsedRealtime()
+                                        VoiceSession.setSpeechLevel(level)
+                                    }
+                                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+                                },
+                                (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10_000),
+                                true,
+                                false,
+                            )
+                            enabled = true
+                        }
+                    }
+                    lipJob?.cancel()
+                    lipJob = lipScope.launch {
+                        val t0 = SystemClock.elapsedRealtime()
+                        delay(160)
+                        while (isActive && player === ready) {
+                            val playing = runCatching { ready.isPlaying }.getOrDefault(false)
+                            if (playing && SystemClock.elapsedRealtime() - lastVisMs > 220L) {
+                                val s = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                                val cad = abs(sin(s * 12.2)) * 0.65 + abs(sin(s * 5.3)) * 0.25
+                                VoiceSession.setSpeechLevel((0.16 + cad * 0.72).toFloat().coerceIn(0f, 0.9f))
+                            }
+                            delay(45)
+                        }
+                    }
+                }
                 mp.prepareAsync()
             } catch (e: Exception) {
                 Log.w(TAG, "play failed: ${e.message}")
@@ -173,6 +252,12 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
     }
 
     private fun release(mp: MediaPlayer) {
+        lipJob?.cancel()
+        lipJob = null
+        runCatching { visualizer?.enabled = false }
+        runCatching { visualizer?.release() }
+        visualizer = null
+        VoiceSession.setSpeechLevel(0f)
         runCatching { mp.stop() }
         runCatching { mp.release() }
         if (player === mp) player = null
@@ -180,13 +265,14 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
 
     private fun stopPlayer() { player?.let { release(it) } }
 
-    /** Stops whatever is being said right now. */
     fun stop() {
         runCatching { tts?.stop() }
         pendingTts?.complete(Unit)
+        lipJob?.cancel()
+        VoiceSession.setSpeechLevel(0f)
         val p = player
         if (p != null) {
-            android.os.Handler(android.os.Looper.getMainLooper()).post { release(p) }
+            Handler(Looper.getMainLooper()).post { release(p) }
         }
     }
 
@@ -199,10 +285,9 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
     companion object {
         private const val TAG = "JarvisSpeaker"
 
-        /** Splits at sentence ends so each request stays under [max] chars. */
         fun chunk(text: String, max: Int): List<String> {
             if (text.length <= max) return listOf(text)
-            val parts = text.split(Regex("(?<=[.!؟?。\\n])\\s+")).filter { it.isNotBlank() }
+            val parts = text.split(Regex("(?<=[.!؟?。\n])\s+")).filter { it.isNotBlank() }
             val out = mutableListOf<String>()
             val cur = StringBuilder()
             for (p in parts) {

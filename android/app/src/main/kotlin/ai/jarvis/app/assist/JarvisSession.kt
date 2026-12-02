@@ -65,7 +65,7 @@ import ai.jarvis.app.R
 import ai.jarvis.app.conversation.VoiceAssistantService
 import ai.jarvis.app.conversation.VoiceSession
 import ai.jarvis.app.ui.MainActivity
-import ai.jarvis.app.ui.Orb
+import ai.jarvis.app.ui.JarvisAvatar
 import ai.jarvis.app.ui.StatusOverlay
 import ai.jarvis.app.ui.theme.JarvisTheme
 import ai.jarvis.app.voice.AudioCapture
@@ -209,66 +209,89 @@ private fun AssistSheet(onClose: () -> Unit, onMic: () -> Unit, onStop: () -> Un
     val state by VoiceSession.state.collectAsStateWithLifecycle()
     val lines by VoiceSession.lines.collectAsStateWithLifecycle()
     val level by AudioCapture.level.collectAsStateWithLifecycle()
+    val speechLevel by VoiceSession.speechLevel.collectAsStateWithLifecycle()
     val none = remember { MutableInteractionSource() }
+    val cs = MaterialTheme.colorScheme
+    val accent = when (state.phase) {
+        VoiceSession.Phase.LISTENING -> ai.jarvis.app.ui.theme.ArcCyan
+        VoiceSession.Phase.THINKING -> ai.jarvis.app.ui.theme.ArcViolet
+        VoiceSession.Phase.ACTING -> ai.jarvis.app.ui.theme.ArcAmber
+        else -> ai.jarvis.app.ui.theme.ArcBlue
+    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
+            .background(Color.Black.copy(alpha = 0.45f))
             .clickable(interactionSource = none, indication = null, onClick = onClose),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            color = Color(0xFF15171C),
+            color = Color.Black,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 316.dp)
                 .clickable(interactionSource = none, indication = null) { },
         ) {
             Column(
-                Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.width(36.dp).height(4.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp)))
-                Spacer(Modifier.height(12.dp))
-                val recent = lines.takeLast(3)
-                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    recent.forEach { l ->
-                        Text(
-                            l.text,
-                            style = if (l.fromUser) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                            color = if (l.fromUser) Color.White.copy(alpha = 0.6f) else Color.White,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Start,
-                        )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(onClick = onOpenApp, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_app), tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    Box(Modifier.width(34.dp).height(3.dp).background(cs.outline, RoundedCornerShape(2.dp)))
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Close, stringResource(R.string.close), tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Orb(state.phase, level, size = 88.dp)
-                Text(
-                    VoiceSession.describe(state),
-                    style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
-                    color = Color.White.copy(alpha = 0.75f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                JarvisAvatar(
+                    phase = state.phase,
+                    listenLevel = level,
+                    speechLevel = speechLevel,
+                    modifier = Modifier.size(186.dp),
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    IconButton(onClick = onOpenApp) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_app), tint = Color.White)
+                val lastLine = lines.lastOrNull()
+                Text(
+                    text = lastLine?.text?.takeIf { it.isNotBlank() && state.phase == VoiceSession.Phase.SPEAKING }
+                        ?: VoiceSession.describe(state),
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                    color = accent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                if (state.phase.active) {
+                    FilledIconButton(
+                        onClick = onStop,
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = cs.errorContainer,
+                            contentColor = cs.error,
+                        ),
+                    ) { Icon(Icons.Default.Stop, stringResource(R.string.stop), modifier = Modifier.size(20.dp)) }
+                } else {
+                    FilledIconButton(
+                        onClick = onMic,
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.primary,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Mic, stringResource(R.string.talk), modifier = Modifier.size(20.dp))
                     }
-                    if (state.phase.active) {
-                        FilledIconButton(
-                            onClick = onStop, modifier = Modifier.size(56.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF3A3F4B)),
-                        ) { Icon(Icons.Default.Stop, stringResource(R.string.stop), tint = Color.White) }
-                    } else {
-                        FilledIconButton(onClick = onMic, modifier = Modifier.size(56.dp)) {
-                            Icon(Icons.Default.Mic, stringResource(R.string.talk))
-                        }
-                    }
-                    IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.close), tint = Color.White) }
                 }
             }
         }

@@ -55,8 +55,14 @@ class SettingsStore(private val context: Context) : SettingsProvider {
         val ASSIST_SETUP_SEEN = booleanPreferencesKey("assist_setup_seen")
     }
 
-    val serverUrl: Flow<String> = context.dataStore.data.map { it[Keys.SERVER_URL] ?: DEFAULT_SERVER }
-    val deviceToken: Flow<String> = context.dataStore.data.map { it[Keys.DEVICE_TOKEN] ?: ai.jarvis.app.BuildConfig.DEFAULT_DEVICE_TOKEN }
+    val serverUrl: Flow<String> = context.dataStore.data.map {
+        if (LOCKED_SERVER.isNotBlank()) LOCKED_SERVER
+        else (it[Keys.SERVER_URL]?.takeIf { s -> s.isNotBlank() && !s.contains("your-jarvis") } ?: DEFAULT_SERVER)
+    }
+    val deviceToken: Flow<String> = context.dataStore.data.map {
+        if (LOCKED_TOKEN.isNotBlank()) LOCKED_TOKEN
+        else (it[Keys.DEVICE_TOKEN]?.takeIf { t -> t.isNotBlank() } ?: "")
+    }
     val locale: Flow<String> = context.dataStore.data.map { it[Keys.LOCALE] ?: "fa-IR" }
     val speakReplies: Flow<Boolean> = context.dataStore.data.map { it[Keys.SPEAK_REPLIES] ?: true }
     val confirmRisky: Flow<Boolean> = context.dataStore.data.map { it[Keys.CONFIRM_RISKY] ?: true }
@@ -90,8 +96,8 @@ class SettingsStore(private val context: Context) : SettingsProvider {
 
     suspend fun ensureDefaults() {
         context.dataStore.edit { prefs ->
-            val cur = prefs[Keys.SERVER_URL]
-            if (cur.isNullOrBlank() || cur.contains("your-jarvis")) prefs[Keys.SERVER_URL] = DEFAULT_SERVER
+            prefs[Keys.SERVER_URL] = DEFAULT_SERVER
+            if (LOCKED_TOKEN.isNotBlank()) prefs[Keys.DEVICE_TOKEN] = LOCKED_TOKEN
             if (prefs[Keys.LOCALE].isNullOrBlank()) prefs[Keys.LOCALE] = "fa-IR"
             // v3.1 migration: the always-on mic (green dot) is now opt-in.
             if (prefs[Keys.MIGRATED_31] != true) {
@@ -192,8 +198,15 @@ class SettingsStore(private val context: Context) : SettingsProvider {
     )
 
     companion object {
-        /** Shown on first run; the user replaces it with their own deployment. */
+        val LOCKED_SERVER: String =
+            ai.jarvis.app.BuildConfig.DEFAULT_SERVER_URL.trim().trimEnd('/')
+        val LOCKED_TOKEN: String =
+            ai.jarvis.app.BuildConfig.DEFAULT_DEVICE_TOKEN.trim()
+        val hasLockedServer: Boolean get() = LOCKED_SERVER.isNotBlank()
+        val hasLockedToken: Boolean get() = LOCKED_TOKEN.isNotBlank()
+
+        /** Pre-configured relay URL baked into the build. */
         val DEFAULT_SERVER: String =
-            ai.jarvis.app.BuildConfig.DEFAULT_SERVER_URL.ifBlank { "https://your-jarvis.vercel.app" }
+            LOCKED_SERVER.ifBlank { "https://jarvis-relay-azure.vercel.app" }
     }
 }
