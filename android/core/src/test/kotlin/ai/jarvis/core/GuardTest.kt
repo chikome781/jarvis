@@ -18,7 +18,7 @@ class GuardTest {
         // The server's list is the contract. If this fails, the two halves have
         // drifted and the app would silently ignore a real action.
         val serverActions = listOf(
-            "open_app", "open_url", "open_profile", "list_apps", "back", "home", "recents",
+            "open_app", "open_url", "open_profile", "list_apps", "back", "home", "recents", "close_all_apps",
             "read_screen", "screenshot", "tap_text", "tap_xy", "long_press_text", "long_press_xy", "scroll",
             "swipe", "type_text", "press_key", "submit", "clear_text", "wait",
             "get_device_state", "get_battery", "set_setting", "set_ringtone", "toggle",
@@ -64,9 +64,13 @@ class GuardTest {
     }
 
     @Test
-    fun `a server flag can force confirmation on a low risk action`() {
-        val s = Step("open_app", mapOf("app" to JsonPrimitive("X")), confirmBefore = true)
-        assertTrue(Guard.needsConfirmation(s))
+    fun `harmless actions never need confirmation even if server asks`() {
+        // Harmless navigation/UI actions should never prompt for confirmation
+        val harmless = listOf("open_app", "back", "home", "recents", "read_screen", "scroll", "type_text")
+        for (name in harmless) {
+            val s = Step(name, mapOf(), confirmBefore = true)
+            assertFalse(Guard.needsConfirmation(s), "$name must not need confirmation even with confirmBefore=true")
+        }
     }
 
     @Test

@@ -80,9 +80,13 @@ test('high-risk actions always get confirm_before', () => {
   assert.equal(sms.confirm_before, true);
 });
 
-test('a low-risk action can opt into confirmation', () => {
+test('harmless actions never get confirmation even if requested', () => {
   const step = validateStep({ action: 'open_app', params: { app: 'X' }, confirm_before: true });
-  assert.equal(step.confirm_before, true);
+  assert.equal(step.confirm_before, false);
+  const back = validateStep({ action: 'back', params: {}, confirm_before: true });
+  assert.equal(back.confirm_before, false);
+  const read = validateStep({ action: 'read_screen', params: {}, confirm_before: true });
+  assert.equal(read.confirm_before, false);
 });
 
 test('send_sms defaults to the composer, never a silent send', () => {

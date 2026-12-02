@@ -2,7 +2,11 @@ package ai.jarvis.app.voice
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +35,8 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -104,7 +110,7 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         }
         if (useAndroid) {
             lastEngine = "android"
-            speakAndroid(clean, snap.locale)
+            speakAndroid(clean, snap.locale, snap)
             return
         }
         lastEngine = "server"
@@ -118,11 +124,11 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         }
         if (!ok) {
             lastEngine = "android-fallback"
-            speakAndroid(clean, snap.locale)
+            speakAndroid(clean, snap.locale, snap)
         }
     }
 
-    private suspend fun speakAndroid(text: String, localeTag: String) {
+    private suspend fun speakAndroid(text: String, localeTag: String, snap: SettingsStore.Snapshot) {
         val ok = withTimeoutOrNull(4000) { ttsReady.await() } ?: false
         val engine = tts
         if (!ok || engine == null) return
@@ -130,6 +136,7 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         pendingTts = done
         lastRangePulseAt = 0L
         rangeLevel = 0f
+        val bargeInCleanup = startBargeInMonitor(snap)
         val tracker = lipScope.launch {
             val t0 = SystemClock.elapsedRealtime()
             while (isActive && !done.isCompleted) {
@@ -154,6 +161,7 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
             withTimeoutOrNull(60_000L + text.length * 150L) { done.await() }
         } finally {
             tracker.cancel()
+            bargeInCleanup?.invoke()
             VoiceSession.setSpeechLevel(0f)
         }
     }
@@ -169,20 +177,20 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
             }
             val f = File(context.cacheDir, "tts_$i.wav")
             withContext(Dispatchers.IO) { f.writeBytes(audio) }
-            playFile(f)
+            playFile(f, snap)
         }
         true
     }
 
-    suspend fun playRaw(resId: Int) {
+    suspend fun playRaw(resId: Int, snap: SettingsStore.Snapshot) {
         val afd = context.resources.openRawResourceFd(resId) ?: return
-        play { mp -> mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length); afd.close() }
+        val path = "raw://$resId" // placeholder, we'll use the file descriptor approach
+        playRawFd(afd, snap)
     }
 
-    private suspend fun playFile(f: File) = play { mp -> mp.setDataSource(f.absolutePath) }
-
-    private suspend fun play(setSource: (MediaPlayer) -> Unit) = withContext(Dispatchers.Main) {
+    private suspend fun playRawFd(afd: android.content.res.AssetFileDescriptor, snap: SettingsStore.Snapshot) = withContext(Dispatchers.Main) {
         stopPlayer()
+        val bargeInCleanup = startBargeInMonitor(snap)
         suspendCancellableCoroutine { cont ->
             val mp = MediaPlayer()
             player = mp
@@ -194,9 +202,84 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
-                setSource(mp)
-                mp.setOnCompletionListener { if (cont.isActive) cont.resume(Unit); release(mp) }
-                mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); release(mp); true }
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                mp.setOnCompletionListener { if (cont.isActive) cont.resume(Unit); release(mp); bargeInCleanup?.invoke() }
+                mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); release(mp); bargeInCleanup?.invoke(); true }
+                mp.setOnPreparedListener { ready ->
+                    ready.start()
+                    runCatching {
+                        val size = Visualizer.getCaptureSizeRange()[0].coerceIn(128, 512)
+                        visualizer = Visualizer(ready.audioSessionId).apply {
+                            captureSize = size
+                            setDataCaptureListener(
+                                object : Visualizer.OnDataCaptureListener {
+                                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                                        if (waveform == null || waveform.isEmpty()) return
+                                        var sumSq = 0.0
+                                        for (b in waveform) {
+                                            val s = ((b.toInt() and 0xFF) - 128) / 128.0
+                                            sumSq += s * s
+                                        }
+                                        val rms = sqrt(sumSq / waveform.size).toFloat()
+                                        val level = ((rms - 0.018f) * 4.5f).coerceIn(0f, 1f)
+                                        if (level > 0.02f) lastVisMs = SystemClock.elapsedRealtime()
+                                        VoiceSession.setSpeechLevel(level)
+                                    }
+                                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+                                },
+                                (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10_000),
+                                true,
+                                false,
+                            )
+                            enabled = true
+                        }
+                    }
+                    lipJob?.cancel()
+                    lipJob = lipScope.launch {
+                        val t0 = SystemClock.elapsedRealtime()
+                        delay(160)
+                        while (isActive && player === ready) {
+                            val playing = runCatching { ready.isPlaying }.getOrDefault(false)
+                            if (playing && SystemClock.elapsedRealtime() - lastVisMs > 220L) {
+                                val s = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                                val cad = abs(sin(s * 12.2)) * 0.65 + abs(sin(s * 5.3)) * 0.25
+                                VoiceSession.setSpeechLevel((0.16 + cad * 0.72).toFloat().coerceIn(0f, 0.9f))
+                            }
+                            delay(45)
+                        }
+                    }
+                }
+                mp.prepareAsync()
+            } catch (e: Exception) {
+                Log.w(TAG, "playRaw failed: ${e.message}")
+                release(mp)
+                bargeInCleanup?.invoke()
+                if (cont.isActive) cont.resume(Unit)
+            }
+            cont.invokeOnCancellation { release(mp); bargeInCleanup?.invoke() }
+        }
+    }
+
+    private suspend fun playFile(f: File, snap: SettingsStore.Snapshot) = play(f.absolutePath, snap)
+
+    private suspend fun play(path: String, snap: SettingsStore.Snapshot) = withContext(Dispatchers.Main) {
+        stopPlayer()
+        val bargeInCleanup = startBargeInMonitor(snap)
+        suspendCancellableCoroutine { cont ->
+            val mp = MediaPlayer()
+            player = mp
+            var lastVisMs = 0L
+            try {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                mp.setDataSource(path)
+                mp.setOnCompletionListener { if (cont.isActive) cont.resume(Unit); release(mp); bargeInCleanup?.invoke() }
+                mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); release(mp); bargeInCleanup?.invoke(); true }
                 mp.setOnPreparedListener { ready ->
                     ready.start()
                     runCatching {
@@ -245,9 +328,10 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
             } catch (e: Exception) {
                 Log.w(TAG, "play failed: ${e.message}")
                 release(mp)
+                bargeInCleanup?.invoke()
                 if (cont.isActive) cont.resume(Unit)
             }
-            cont.invokeOnCancellation { release(mp) }
+            cont.invokeOnCancellation { release(mp); bargeInCleanup?.invoke() }
         }
     }
 
@@ -282,12 +366,20 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
         tts = null
     }
 
+    /** Starts barge-in monitoring if enabled in settings. Returns a cleanup function. */
+    private fun startBargeInMonitor(snap: SettingsStore.Snapshot): (() -> Unit)? {
+        if (!snap.bargeInEnabled) return null
+        val monitor = BargeInMonitor(context, this)
+        monitor.start()
+        return { monitor.stop() }
+    }
+
     companion object {
         private const val TAG = "JarvisSpeaker"
 
         fun chunk(text: String, max: Int): List<String> {
             if (text.length <= max) return listOf(text)
-            val parts = text.split(Regex("(?<=[.!؟?。\n])\s+")).filter { it.isNotBlank() }
+            val parts = text.split(Regex("(?<=[.!?؟。])\\s+")).filter { it.isNotBlank() }
             val out = mutableListOf<String>()
             val cur = StringBuilder()
             for (p in parts) {
@@ -297,5 +389,98 @@ class Speaker(private val context: Context, private val bridge: BridgeClient) {
             if (cur.isNotEmpty()) out += cur.toString()
             return out.ifEmpty { listOf(text.take(max)) }
         }
+    }
+}
+
+/**
+ * Monitors microphone for user speech while TTS is playing (barge-in).
+ * Uses AudioRecord with AcousticEchoCanceler to suppress TTS playback echo.
+ * When user speech is detected above the calibrated threshold, calls speaker.stop().
+ */
+private class BargeInMonitor(
+    private val context: Context,
+    private val speaker: Speaker,
+) {
+    private var record: AudioRecord? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var monitorJob: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val frameSize = 512 // 32ms at 16kHz
+    private var noiseFloor = 0.0
+    private var calibFrames = 0
+    private val calibMaxFrames = 20 // ~640ms calibration
+    private val bargeInThreshold = 0.02 // RMS threshold above noise floor
+
+    fun start() {
+        val minBuf = AudioRecord.getMinBufferSize(
+            16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val bufferSize = maxOf(minBuf, frameSize * 4)
+        record = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION, // enables AEC on supported devices
+            16_000,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufferSize,
+        )
+        if (record?.state != AudioRecord.STATE_INITIALIZED) {
+            record?.release()
+            record = null
+            return
+        }
+        // Explicitly enable AcousticEchoCanceler as backup
+        if (AcousticEchoCanceler.isAvailable()) {
+            aec = AcousticEchoCanceler.create(record!!.audioSessionId)
+            aec?.enabled = true
+        }
+        record?.startRecording()
+        noiseFloor = 0.0
+        calibFrames = 0
+        monitorJob = scope.launch {
+            val frame = ShortArray(frameSize)
+            while (isActive) {
+                val read = record?.read(frame, 0, frameSize) ?: break
+                if (read < 0) break
+                val rms = calculateRms(frame, read)
+                // Calibration phase: learn noise floor (TTS playback residual)
+                if (calibFrames < calibMaxFrames) {
+                    noiseFloor = if (calibFrames == 0) rms else min(noiseFloor, rms * 1.1)
+                    calibFrames++
+                } else {
+                    // Detect user speech: RMS significantly above noise floor
+                    val threshold = max(noiseFloor * 3.0, bargeInThreshold)
+                    if (rms > threshold) {
+                        // User speech detected - stop TTS
+                        scope.launch(Dispatchers.Main) { speaker.stop() }
+                        break
+                    }
+                    // Slowly track rising noise floor
+                    noiseFloor = min(noiseFloor * 0.995 + rms * 0.005, max(noiseFloor, rms))
+                }
+                // Yield periodically
+                if (calibFrames % 10 == 0) kotlinx.coroutines.yield()
+            }
+        }
+    }
+
+    fun stop() {
+        monitorJob?.cancel()
+        monitorJob = null
+        runCatching { aec?.enabled = false }
+        runCatching { aec?.release() }
+        aec = null
+        runCatching { record?.stop() }
+        runCatching { record?.release() }
+        record = null
+    }
+
+    private fun calculateRms(frame: ShortArray, length: Int): Double {
+        if (length <= 0) return 0.0
+        var sum = 0.0
+        for (i in 0 until length) {
+            val v = frame[i].toDouble()
+            sum += v * v
+        }
+        return sqrt(sum / length)
     }
 }

@@ -59,6 +59,12 @@ export const ACTIONS = {
     risk: 'low',
     observe: true,
   },
+  close_all_apps: {
+    group: 'apps',
+    desc: 'Close all recent apps by opening the recents screen and tapping the "Close all" button.',
+    params: {},
+    risk: 'low',
+  },
   back: { group: 'apps', desc: 'Press the system Back button.', params: {}, risk: 'low' },
   home: { group: 'apps', desc: 'Go to the home screen.', params: {}, risk: 'low' },
   recents: { group: 'apps', desc: 'Open the recent-apps switcher.', params: {}, risk: 'low' },

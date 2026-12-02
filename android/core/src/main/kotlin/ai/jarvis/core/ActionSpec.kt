@@ -24,6 +24,7 @@ enum class ActionSpec(
     BACK("back"),
     HOME("home"),
     RECENTS("recents"),
+    CLOSE_ALL_APPS("close_all_apps"),
     OPEN_NOTIFICATIONS("open_notifications"),
     OPEN_QUICK_SETTINGS("open_quick_settings"),
 

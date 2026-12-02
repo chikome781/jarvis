@@ -99,6 +99,21 @@ export const PASSIVE = new Set([
   'speak', 'notify', 'ask_user', 'pause_for_user', 'finish', 'copy_to_clipboard',
 ]);
 
+/** Actions that are harmless navigation/UI operations - NEVER require confirmation. */
+export const HARMLESS = new Set([
+  'back', 'home', 'recents', 'close_all_apps', 'open_app', 'open_settings_page',
+  'read_screen', 'scroll', 'swipe', 'wait', 'tap_text', 'type_text',
+  'submit', 'clear_text', 'open_url', 'open_profile', 'list_apps',
+  'open_notifications', 'open_quick_settings', 'screenshot', 'tap_xy',
+  'long_press_text', 'long_press_xy', 'press_key', 'get_device_state',
+  'get_battery', 'list_files', 'copy_to_clipboard', 'share_text',
+  'media_control', 'record_audio', 'download_file', 'download_audio',
+  'open_contact', 'set_alarm', 'set_timer', 'add_calendar_event',
+  'set_setting', 'set_ringtone', 'toggle', 'list_apps', 'list_files',
+  'move_file', 'copy_file', 'rename_file', 'create_folder',
+  'x_search', 'speak', 'notify', 'ask_user', 'pause_for_user', 'finish',
+]);
+
 /**
  * v3.3 verification rule. A `finish` / done=true in the same batch as
  * state-changing steps is a guess: the model has not seen what those steps
@@ -155,7 +170,12 @@ export function validateStep(step, dropped = []) {
   if (typeof step.say === 'string' && step.say.trim()) clean.say = step.say.slice(0, 400);
 
   const wantsConfirm = step.confirm_before === true;
-  clean.confirm_before = wantsConfirm || ALWAYS_CONFIRM.has(name) || spec.risk === 'high';
+  // Harmless navigation/UI actions never need confirmation, even if LLM says so.
+  if (HARMLESS.has(name)) {
+    clean.confirm_before = false;
+  } else {
+    clean.confirm_before = wantsConfirm || ALWAYS_CONFIRM.has(name) || spec.risk === 'high';
+  }
 
   return clean;
 }

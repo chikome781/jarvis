@@ -410,6 +410,29 @@ class ScreenController(
         else StepOutcome(Step("recents"), false, "سرویس دسترسی فعال نیست")
     }
 
+    /**
+     * Closes all recent apps by opening recents and tapping the "Close all" button.
+     * Supports One UI labels: "Close all", "بستن همه", "پاک کردن همه", "Clear all".
+     */
+    suspend fun closeAllApps(): StepOutcome {
+        val b = bridge ?: return notConnected()
+        val ref = Step("close_all_apps")
+        val opened = b.globalRecents()
+        if (!opened) return StepOutcome(ref, false, "سرویس دسترسی فعال نیست")
+        delay(600) // wait for recents to animate
+        // Try to find and tap the "Close all" button in any window (recents is a system window)
+        val closeLabels = listOf("Close all", "بستن همه", "پاک کردن همه", "Clear all", "همه را ببند", "بسته همه")
+        for (label in closeLabels) {
+            val node = b.findByText(label)
+            if (node != null) {
+                val clicked = b.clickNode(node)
+                delay(500)
+                if (clicked) return StepOutcome(ref, true, data = "closed all apps via \"$label\"")
+            }
+        }
+        return StepOutcome(ref, false, "Recents opened but no \"Close all\" button found (labels tried: ${closeLabels.joinToString(", ")})")
+    }
+
     suspend fun openNotifications(): StepOutcome {
         val b = bridge ?: return notConnected()
         val ok = b.globalNotifications()

@@ -1,7 +1,7 @@
 # وضعیت Jarvis و مشکلات باز (۲۰۲۶-۱۱-۲۸)
 
 ## معماری فعلی
-- اپ اندروید (Kotlin) در `android/`؛ سرور Node در `server/` روی Vercel (پروژه jarvis-relay، آدرس https://jarvis-relay-one.vercel.app).
+- اپ اندروید (Kotlin) در `android/`؛ سرور Node در `server/` روی Vercel (پروژه jarvis-relay، آدرس https://jarvis-relay-azure.vercel.app).
 - مسیر مدل‌ها روی سرور (env):
   - چت متنی: NVIDIA Nemotron 3 Nano Omni (`CONVERSE_PROVIDER=nvidia`، کلید `NVIDIA_API_KEY`)، با بازگشت به Gemini بعد از ۳.۵ ثانیه.
   - صدا (فارسی): Gemini 3 Flash از طریق Kaggle Model Proxy (`KAGGLE_API_TOKEN`) — Nemotron صدای فارسی را درست نمی‌شنود (تست شد).

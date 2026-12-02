@@ -277,7 +277,7 @@ class VoiceAssistantService : Service() {
         VoiceSession.add(false, greeting)
         if (snap.userName == "عرفان") {
             gate.onSpeakStart()
-            try { speaker.playRaw(R.raw.greeting_fa) } finally { gate.onSpeakEnd(SystemClock.elapsedRealtime()) }
+            try { speaker.playRaw(R.raw.greeting_fa, snap) } finally { gate.onSpeakEnd(SystemClock.elapsedRealtime()) }
         } else speak(greeting, snap, show = false)
 
         // 2. Listen / think / answer / act, until goodbye or ~20 s of silence.

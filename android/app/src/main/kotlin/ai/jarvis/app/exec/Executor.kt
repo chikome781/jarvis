@@ -69,6 +69,7 @@ class Executor(
                 "back" -> screen.back()
                 "home" -> screen.home()
                 "recents" -> screen.recents()
+                "close_all_apps" -> screen.closeAllApps()
                 "open_notifications" -> screen.openNotifications()
                 "open_quick_settings" -> screen.openQuickSettings()
 
@@ -256,8 +257,8 @@ class AppResolver(private val context: Context) {
             "camera" to "camera",
             "گالری" to "gallery",
             "gallery" to "gallery",
-            "تنظیمات" to "settings",
-            "settings" to "settings",
+            "تنظیمات" to "com.android.settings",
+            "settings" to "com.android.settings",
             "ماشین‌حساب" to "calculator",
             "calculator" to "calculator",
         )

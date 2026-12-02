@@ -289,9 +289,9 @@ class JarvisAvatarView @JvmOverloads constructor(
         neckPath.reset()
         neckPath.moveTo(cx - r * 0.34f, cy + r * 0.78f)
         neckPath.lineTo(cx - r * 0.42f, cy + r * 1.24f)
-        neckPath.quadraticTo(cx - r * 0.76f, cy + r * 1.32f, cx - r * 0.88f, cy + r * 1.38f)
+        neckPath.quadTo(cx - r * 0.76f, cy + r * 1.32f, cx - r * 0.88f, cy + r * 1.38f)
         neckPath.lineTo(cx + r * 0.88f, cy + r * 1.38f)
-        neckPath.quadraticTo(cx + r * 0.76f, cy + r * 1.32f, cx + r * 0.42f, cy + r * 1.24f)
+        neckPath.quadTo(cx + r * 0.76f, cy + r * 1.32f, cx + r * 0.42f, cy + r * 1.24f)
         neckPath.lineTo(cx + r * 0.34f, cy + r * 0.78f)
         neckPath.close()
     }
@@ -353,7 +353,7 @@ class JarvisAvatarView @JvmOverloads constructor(
             val bPath = if (i == 0) eyePathL else eyePathR
             bPath.reset()
             bPath.moveTo(ex - dir * eyeW * 0.92f, eyeY - r * 0.19f + browLift + browTilt * 0.3f)
-            bPath.quadraticTo(
+            bPath.quadTo(
                 ex, eyeY - r * 0.25f + browLift,
                 ex + dir * eyeW * 0.95f, eyeY - r * 0.18f + browLift - browTilt,
             )
@@ -362,8 +362,8 @@ class JarvisAvatarView @JvmOverloads constructor(
             eyeSocketPaint.color = Color.rgb(3, 10, 22)
             bPath.reset()
             bPath.moveTo(ex - eyeW, eyeY)
-            bPath.quadraticTo(ex, eyeY - eyeH * 1.35f, ex + eyeW, eyeY)
-            bPath.quadraticTo(ex, eyeY + eyeH * 1.15f, ex - eyeW, eyeY)
+            bPath.quadTo(ex, eyeY - eyeH * 1.35f, ex + eyeW, eyeY)
+            bPath.quadTo(ex, eyeY + eyeH * 1.15f, ex - eyeW, eyeY)
             bPath.close()
             canvas.drawPath(bPath, eyeSocketPaint)
 
@@ -397,7 +397,7 @@ class JarvisAvatarView @JvmOverloads constructor(
         circuitPath.reset()
         circuitPath.moveTo(cx - r * 0.032f, cy - r * 0.06f)
         circuitPath.lineTo(cx - r * 0.048f, cy + r * 0.19f)
-        circuitPath.quadraticTo(cx, cy + r * 0.24f, cx + r * 0.048f, cy + r * 0.19f)
+        circuitPath.quadTo(cx, cy + r * 0.24f, cx + r * 0.048f, cy + r * 0.19f)
         circuitPath.lineTo(cx + r * 0.032f, cy - r * 0.06f)
         canvas.drawPath(circuitPath, nosePaint)
     }
