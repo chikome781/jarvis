@@ -154,7 +154,7 @@ class MediaActions(
             ?: File("/storage/emulated/0/Download", path).takeIf { it.exists() }
             ?: return StepOutcome(Step("install_apk"), false, "فایل APK پیدا نشد: $path")
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        if (!context.packageManager.canRequestPackageInstalls()) {
             return StepOutcome(
                 Step("install_apk"), false,
                 "اجازه‌ی نصب از این منبع داده نشده است. در تنظیمات فعال کنید.",

@@ -64,9 +64,7 @@ class DeviceActions(private val context: Context) {
                         audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
                 ),
                 "dnd" to JsonPrimitive(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-                    } else false,
+                    nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL,
                 ),
                 "accessibility" to JsonPrimitive(AccessibilityBridge.isConnected()),
                 "sdk" to JsonPrimitive(Build.VERSION.SDK_INT),
@@ -124,7 +122,7 @@ class DeviceActions(private val context: Context) {
             }
             "dnd" -> {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !nm.isNotificationPolicyAccessGranted) {
+                if (!nm.isNotificationPolicyAccessGranted) {
                     context.startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -134,12 +132,10 @@ class DeviceActions(private val context: Context) {
                         "برای حالت مزاحم‌نشو اجازه لازم است؛ صفحه‌ی مربوطه باز شد.",
                     )
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    nm.setInterruptionFilter(
-                        if (value.lowercase() == "on") NotificationManager.INTERRUPTION_FILTER_NONE
-                        else NotificationManager.INTERRUPTION_FILTER_ALL,
-                    )
-                }
+                nm.setInterruptionFilter(
+                    if (value.lowercase() == "on") NotificationManager.INTERRUPTION_FILTER_NONE
+                    else NotificationManager.INTERRUPTION_FILTER_ALL,
+                )
                 StepOutcome(Step("set_setting"), true, data = "dnd=$value")
             }
             else -> StepOutcome(Step("set_setting"), false, "تنظیم ناشناخته: $setting")
@@ -325,11 +321,9 @@ class DeviceActions(private val context: Context) {
 
     fun notify(title: String, body: String): StepOutcome {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Jarvis", NotificationManager.IMPORTANCE_DEFAULT),
-            )
-        }
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Jarvis", NotificationManager.IMPORTANCE_DEFAULT),
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle(title)

@@ -1,9 +1,9 @@
 package ai.jarvis.app.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -25,6 +25,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+// The views below are only ever built from the Accessibility service or the
+// Application context (never an Activity), both of which live as long as the
+// process does, so holding them here does not leak anything shorter-lived.
+@SuppressLint("StaticFieldLeak")
 object StatusOverlay {
 
     private val main = Handler(Looper.getMainLooper())
@@ -68,7 +72,7 @@ object StatusOverlay {
             type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
             val app = ai.jarvis.app.JarvisApp.instance
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(app)) return
+            if (!Settings.canDrawOverlays(app)) return
             ctx = app
             type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
@@ -113,8 +117,11 @@ object StatusOverlay {
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = dp(8f)
-            val sb = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
-            y = (if (sb > 0) ctx.resources.getDimensionPixelSize(sb) else dp(24f)) + dp(6f)
+            // A fixed 24dp approximates the status bar height closely enough for
+            // a small corner badge; reading the real value needs either the
+            // internal "status_bar_height" resource (unsupported, DiscouragedApi)
+            // or a window-attached inset callback, which is overkill here.
+            y = dp(24f) + dp(6f)
         }
 
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager

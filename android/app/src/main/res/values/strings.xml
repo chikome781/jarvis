@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Jarvis</string>
+    <string name="app_name">Jarvis Assistant</string>
     <string name="accessibility_label">Jarvis — screen control</string>
     <string name="accessibility_description">Jarvis uses this to see the screen and do what you ask: tap buttons, type text, scroll. Nothing is sent anywhere unless you ask Jarvis to do something.</string>
     <string name="tile_label">Jarvis</string>
@@ -112,7 +112,6 @@
     <string name="advanced_page">AI &amp; connection</string>
     <string name="advanced_page_sub">Provider, API key, model &amp; test</string>
     <string name="server">Server</string>
-    <string name="server_url">Server URL</string>
     <string name="device_token">Device token</string>
     <string name="ai_brain">AI provider</string>
     <string name="api_key">API key</string>
@@ -139,7 +138,6 @@
     <string name="notif_talk">Talk</string>
     <string name="notif_end">End</string>
     <string name="notif_wake_off">Turn off Hey Jarvis</string>
-    <string name="assist_label">Jarvis</string>
     <string name="barge_in">Interrupt Jarvis by speaking</string>
     <string name="barge_in_sub">Pause task and stop voice when you start talking</string>
 </resources>

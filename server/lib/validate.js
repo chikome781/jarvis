@@ -166,6 +166,11 @@ export function validateStep(step, dropped = []) {
     if (!(key in spec.params)) dropped.push(`${name}: dropped unknown param "${key}"`);
   }
 
+  if (name === 'open_url' && typeof params.url === 'string' && !/^https:\/\//i.test(params.url.trim())) {
+    dropped.push(`open_url: rejected non-https url "${params.url}"`);
+    return null;
+  }
+
   const clean = { action: name, params };
   if (typeof step.say === 'string' && step.say.trim()) clean.say = step.say.slice(0, 400);
 

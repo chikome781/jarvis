@@ -720,15 +720,13 @@ class VoiceAssistantService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
-                    setShowBadge(false)
-                    setSound(null, null)
-                },
-            )
-        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                setSound(null, null)
+            },
+        )
     }
 
     private fun acquireWakeLock() {
@@ -786,7 +784,7 @@ class VoiceAssistantService : Service() {
             }
             return try {
                 val i = Intent(context, VoiceAssistantService::class.java).setAction(action)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
+                context.startForegroundService(i)
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "could not start voice service: ${e.message}")
@@ -822,9 +820,7 @@ class VoiceAssistantService : Service() {
          */
         fun remindToArm(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis — حالت صوتی", NotificationManager.IMPORTANCE_LOW))
-            }
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis — حالت صوتی", NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(
                 context, 7, Intent(context, MainActivity::class.java).putExtra("arm_wake", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

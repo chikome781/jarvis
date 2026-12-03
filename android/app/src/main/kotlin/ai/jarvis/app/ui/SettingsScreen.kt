@@ -1,5 +1,6 @@
 package ai.jarvis.app.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -398,6 +399,7 @@ private fun VoicePage(onBack: () -> Unit, openEnroll: () -> Unit) {
 // ----------------------------------------------------------------------- setup
 
 @Composable
+@SuppressLint("BatteryLife")
 private fun SetupPage(onBack: () -> Unit, onRequestPermissions: () -> Unit) {
     val context = LocalContext.current
     val st by SetupStatus.state.collectAsStateWithLifecycle()

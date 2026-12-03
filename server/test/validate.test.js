@@ -96,6 +96,21 @@ test('send_sms defaults to the composer, never a silent send', () => {
   assert.equal(step.confirm_before, true);
 });
 
+test('open_url accepts https and rejects everything else', () => {
+  const ok = validateStep({ action: 'open_url', params: { url: 'https://example.com' } });
+  assert.equal(ok.params.url, 'https://example.com');
+
+  const dropped1 = [];
+  const bad1 = validateStep({ action: 'open_url', params: { url: 'http://example.com' } }, dropped1);
+  assert.equal(bad1, null);
+  assert.ok(dropped1.some((m) => m.includes('non-https')));
+
+  const dropped2 = [];
+  const bad2 = validateStep({ action: 'open_url', params: { url: 'javascript:alert(1)' } }, dropped2);
+  assert.equal(bad2, null);
+  assert.ok(dropped2.some((m) => m.includes('non-https')));
+});
+
 test('an empty plan is marked done rather than pretending to work', () => {
   const { plan } = validatePlan({ speech: '', steps: [] });
   assert.equal(plan.done, true);

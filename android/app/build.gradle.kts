@@ -22,8 +22,8 @@ android {
         applicationId = "ai.jarvis.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.3.0"
+        versionCode = 11
+        versionName = "4.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -52,8 +52,6 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
         }
         release {
             isMinifyEnabled = true
@@ -94,7 +92,19 @@ android {
         abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = true
-        disable += setOf("GradleDependency", "OldTargetApi", "AndroidGradlePluginVersion")
+        disable += setOf(
+            "GradleDependency", "OldTargetApi", "AndroidGradlePluginVersion",
+            "PluralsCandidate", "ChromeOsAbiSupport", "SelectedPhotoAccess",
+            // InlinedApi: every flagged constant is either used behind an explicit
+            // Build.VERSION.SDK_INT guard (FOREGROUND_SERVICE_TYPE_MICROPHONE) or is
+            // a Settings/Manifest constant that safely no-ops / is ignored on older
+            // OS versions (data usage settings intent, runtime permission requests,
+            // "all files access" settings intent).
+            "InlinedApi",
+            // UnusedAttribute: canTakeScreenshot in accessibility_service_config.xml
+            // is simply ignored below API 30, which is the desired behaviour.
+            "UnusedAttribute",
+        )
     }
 
     testOptions {

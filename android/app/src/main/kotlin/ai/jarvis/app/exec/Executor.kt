@@ -170,6 +170,9 @@ class Executor(
     // ---------------------------------------------------------------- helpers
 
     private fun openUrl(url: String): StepOutcome {
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            return StepOutcome(Step("open_url"), false, "فقط آدرس‌های https پذیرفته می‌شوند")
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

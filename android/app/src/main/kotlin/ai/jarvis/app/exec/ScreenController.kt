@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
 import android.graphics.Path
-import android.os.Build
 import android.util.Base64
 import ai.jarvis.app.access.AccessibilityBridge
 import ai.jarvis.core.Step
@@ -231,7 +230,7 @@ class ScreenController(
 
         val numeric = ai.jarvis.core.FieldKind.isNumeric(
             field.inputType,
-            if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null,
+            field.hintText?.toString(),
             null, field.viewIdResourceName, field.contentDescription?.toString(),
         )
         val wanted = ai.jarvis.core.FieldKind.textFor(text, numeric)
@@ -335,7 +334,7 @@ class ScreenController(
             field.refresh()
         }
         field.refresh()
-        val hint = if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null
+        val hint = field.hintText?.toString()
         val left = chipsAround(b, field).first
         val now = field.text?.toString()
         return if (ai.jarvis.core.FieldClear.isEmpty(now, hint, left)) StepOutcome(ref, true, data = "field is empty")
@@ -348,7 +347,7 @@ class ScreenController(
         val container = field.parent?.parent ?: field.parent ?: return emptyList<String>() to emptyList()
         val pairs = b.flatten(container)
         val fb = android.graphics.Rect().also { field.getBoundsInScreen(it) }
-        val fieldNode = ai.jarvis.core.UiNode(editable = true, hint = if (android.os.Build.VERSION.SDK_INT >= 26) field.hintText?.toString() else null,
+        val fieldNode = ai.jarvis.core.UiNode(editable = true, hint = field.hintText?.toString(),
             l = fb.left, t = fb.top, r = fb.right, b = fb.bottom)
         val chips = ai.jarvis.core.FieldClear.chips(pairs.map { it.second }, fieldNode)
         val removers = pairs.filter { ai.jarvis.core.FieldClear.isRemoveButton(it.second) }.map { it.first }
@@ -453,7 +452,6 @@ class ScreenController(
 
     private suspend fun gesture(durationMs: Long = 60L, build: (Path) -> Unit): Boolean {
         val b = bridge ?: return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
 
         val path = Path().apply(build)
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)

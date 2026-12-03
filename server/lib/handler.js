@@ -374,7 +374,7 @@ export async function handleHealth(req, res) {
     ok: true,
     ...(models ? { models } : {}),
     service: 'jarvis-bridge',
-    version: '3.4.0',
+    version: '4.0.0',
     endpoints: ['/api/plan', '/api/converse', '/api/stt', '/api/tts', '/api/health'],
     tts_models: ttsModels(),
     provider: !sel.apiKey && process.env.CONVERSE_PROVIDER ? process.env.CONVERSE_PROVIDER : providerName,

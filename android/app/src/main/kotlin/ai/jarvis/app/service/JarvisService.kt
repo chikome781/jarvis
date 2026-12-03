@@ -67,12 +67,10 @@ class JarvisService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Jarvis", NotificationManager.IMPORTANCE_LOW),
-            )
-        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Jarvis", NotificationManager.IMPORTANCE_LOW),
+        )
     }
 
     companion object {
@@ -83,11 +81,7 @@ class JarvisService : Service() {
 
         fun start(context: Context, text: String = "در حال کار…") {
             val intent = Intent(context, JarvisService::class.java).putExtra(EXTRA_TEXT, text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {

@@ -9,10 +9,13 @@ import java.io.File
 /**
  * File operations in shared storage.
  *
- * Scoped storage is respected: we work inside the app's own external dir and
- * the public Download/Music/DCIM folders, and we never ask for
- * MANAGE_EXTERNAL_STORAGE. A path outside those roots is refused with a clear
- * reason rather than silently failing.
+ * Normal roots (Download/DCIM/Pictures/.../the app's own external dir) always
+ * work under scoped storage, no special permission needed. When the user has
+ * additionally granted MANAGE_EXTERNAL_STORAGE (Settings → "All files
+ * access", surfaced in SetupStatus/SettingsScreen as an optional toggle), the
+ * whole shared storage root is added too so paths outside those folders also
+ * resolve. Without that grant, a path outside the known roots is refused with
+ * a clear reason rather than silently failing.
  */
 class FileActions(private val context: Context) {
 
@@ -24,7 +27,10 @@ class FileActions(private val context: Context) {
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
         context.getExternalFilesDir(null),
-    )
+    ) + if (hasAllFilesAccess()) listOfNotNull(Environment.getExternalStorageDirectory()) else emptyList()
+
+    private fun hasAllFilesAccess(): Boolean =
+        android.os.Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
 
     private fun resolve(path: String): File? {
         val direct = File(path)

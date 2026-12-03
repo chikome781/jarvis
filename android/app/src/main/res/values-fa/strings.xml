@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Jarvis</string>
+    <string name="app_name">Jarvis Assistant</string>
     <string name="accessibility_label">Jarvis — کنترل صفحه</string>
     <string name="accessibility_description">Jarvis از این دسترسی برای دیدن صفحه و انجام کارهایی که می‌خواهید استفاده می‌کند: زدن دکمه‌ها، نوشتن متن، اسکرول. بدون درخواست شما چیزی جایی فرستاده نمی‌شود.</string>
     <string name="tile_label">Jarvis</string>
@@ -112,7 +112,6 @@
     <string name="advanced_page">هوش مصنوعی و اتصال</string>
     <string name="advanced_page_sub">کلید API، مدل، ارائه‌دهنده و تست اتصال</string>
     <string name="server">سرور</string>
-    <string name="server_url">آدرس سرور</string>
     <string name="device_token">توکن دستگاه</string>
     <string name="ai_brain">ارائه‌دهنده‌ی هوش مصنوعی</string>
     <string name="api_key">کلید API</string>
@@ -139,7 +138,6 @@
     <string name="notif_talk">صحبت کن</string>
     <string name="notif_end">پایان</string>
     <string name="notif_wake_off">خاموش کردن Hey Jarvis</string>
-    <string name="assist_label">Jarvis</string>
     <string name="barge_in">قطع کردن با شروع حرف زدن</string>
     <string name="barge_in_sub">با شروع صحبت شما، صدا و کار موقتاً متوقف می‌شود</string>
 </resources>

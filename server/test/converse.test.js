@@ -184,7 +184,7 @@ test('health reports v3 and lists models by name when asked', async () => {
   const res = makeRes();
   await handleHealth(req(null, auth, 'GET', '/api/health?models=1'), res);
   const b = res.json();
-  assert.equal(b.version, '3.4.0');
+  assert.equal(b.version, '4.0.0');
   assert.deepEqual(b.models, ['gemini-x', 'gemini-x-tts']);
   assert.ok(!res.raw.toString().includes('test-key-123456'));
 });

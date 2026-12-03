@@ -138,7 +138,7 @@ class AccessibilityBridge : AccessibilityService() {
             val b = Rect(); win.getBoundsInScreen(b)
             out += ai.jarvis.core.UiWindow(
                 type = windowType(win.type),
-                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) win.title?.toString() else null,
+                title = win.title?.toString(),
                 pkg = root?.packageName?.toString(),
                 active = win.isActive, focused = win.isFocused, layer = win.layer,
                 l = b.left, t = b.top, r = b.right, b = b.bottom,
@@ -169,7 +169,7 @@ class AccessibilityBridge : AccessibilityService() {
             (0 until n.childCount).mapNotNull { i -> n.getChild(i)?.let { toUiNode(it, depth + 1, budget) } }
         return ai.jarvis.core.UiNode(
             text = n.text?.toString(), desc = n.contentDescription?.toString(),
-            hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.hintText?.toString() else null,
+            hint = n.hintText?.toString(),
             resId = n.viewIdResourceName, className = n.className?.toString(),
             clickable = n.isClickable, editable = n.isEditable, scrollable = n.isScrollable,
             checkable = n.isCheckable, checked = n.isChecked, enabled = n.isEnabled, visible = n.isVisibleToUser,
@@ -234,7 +234,7 @@ class AccessibilityBridge : AccessibilityService() {
             val b = Rect(); root.getBoundsInScreen(b)
             out += root to ai.jarvis.core.UiNode(
                 text = root.text?.toString(), desc = root.contentDescription?.toString(),
-                hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) root.hintText?.toString() else null,
+                hint = root.hintText?.toString(),
                 resId = root.viewIdResourceName, className = root.className?.toString(),
                 clickable = root.isClickable, editable = root.isEditable, enabled = root.isEnabled,
                 l = b.left, t = b.top, r = b.right, b = b.bottom,
@@ -247,9 +247,7 @@ class AccessibilityBridge : AccessibilityService() {
     private fun labelOf(node: AccessibilityNodeInfo): String? {
         val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            node.hintText?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        } else null
+        val hint = node.hintText?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         return text ?: desc ?: hint
     }
 
@@ -380,7 +378,7 @@ class AccessibilityBridge : AccessibilityService() {
 
     private fun axisOf(node: AccessibilityNodeInfo): Axis {
         val ids = runCatching { node.actionList.map { it.id } }.getOrDefault(emptyList())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        run {
             val up = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
             val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
             val left = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
@@ -410,12 +408,11 @@ class AccessibilityBridge : AccessibilityService() {
             else -> return false
         }
         if (node.performAction(primary)) return true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        run {
             val alt = if (direction == "up") AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
             else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
             return node.performAction(alt)
         }
-        return false
     }
 
     /** Kept for compatibility; v3.2 callers use findScrollTarget + scrollNode and verify the effect. */
