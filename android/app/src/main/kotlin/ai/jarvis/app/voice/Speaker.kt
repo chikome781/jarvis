@@ -1,6 +1,8 @@
 package ai.jarvis.app.voice
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -14,6 +16,7 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import androidx.core.content.ContextCompat
 import ai.jarvis.app.conversation.VoiceSession
 import ai.jarvis.app.data.SettingsStore
 import ai.jarvis.app.net.BridgeClient
@@ -412,10 +415,19 @@ private class BargeInMonitor(
     private val bargeInThreshold = 0.02 // RMS threshold above noise floor
 
     fun start() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            // Barge-in is best-effort; without mic permission we simply skip it
+            // instead of crashing (permission is already required elsewhere for
+            // normal listening, but it can be revoked mid-session on some OEMs).
+            return
+        }
         val minBuf = AudioRecord.getMinBufferSize(
             16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
         val bufferSize = maxOf(minBuf, frameSize * 4)
+        @Suppress("MissingPermission") // checked above
         record = AudioRecord(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION, // enables AEC on supported devices
             16_000,
@@ -438,6 +450,7 @@ private class BargeInMonitor(
         calibFrames = 0
         monitorJob = scope.launch {
             val frame = ShortArray(frameSize)
+            var frameCount = 0
             while (isActive) {
                 val read = record?.read(frame, 0, frameSize) ?: break
                 if (read < 0) break
@@ -457,8 +470,9 @@ private class BargeInMonitor(
                     // Slowly track rising noise floor
                     noiseFloor = min(noiseFloor * 0.995 + rms * 0.005, max(noiseFloor, rms))
                 }
-                // Yield periodically
-                if (calibFrames % 10 == 0) kotlinx.coroutines.yield()
+                // Yield periodically (every ~10 frames, independent of calibration state)
+                frameCount++
+                if (frameCount % 10 == 0) kotlinx.coroutines.yield()
             }
         }
     }

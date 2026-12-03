@@ -38,9 +38,9 @@ def _authorized(header):
     return ok
 
 
-def _voice(locale, voice):
+def _voice(locale, voice, text=""):
     lang = "en" if str(locale or "").lower().startswith("en") else "fa"
-    if re.search(r"[\u0600-\u06FF]", ""):
+    if re.search(r"[\u0600-\u06FF]", text or ""):
         lang = "fa"
     gender = "female" if str(voice or "").strip().lower() in FEMALE_HINTS else "male"
     v = os.environ.get("EDGE_TTS_VOICE_" + lang.upper())
@@ -87,7 +87,7 @@ class handler(BaseHTTPRequestHandler):
         locale = body.get("locale") if isinstance(body.get("locale"), str) else "fa-IR"
         if re.search(r"[\u0600-\u06FF]", text):
             locale = "fa-IR"
-        voice = _voice(locale, body.get("voice"))
+        voice = _voice(locale, body.get("voice"), text)
         try:
             audio = asyncio.run(asyncio.wait_for(_synth(text, voice), timeout=25))
         except Exception as e:  # noqa: BLE001
